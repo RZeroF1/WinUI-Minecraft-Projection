@@ -27,9 +27,10 @@ internal sealed record ProjectionVisualDataProfile(int? DataVersion, ProjectionV
         ProjectionVisualDataSchema.Components or ProjectionVisualDataSchema.StructuredText => ProjectionItemDataSchema.Components,
         _ => ProjectionEmbeddedProfile.StackSchema(DataVersion)
     };
-    internal ProjectionBannerDataSchema Banner => Schema == ProjectionVisualDataSchema.Unknown
-        ? ProjectionBannerDataSchema.Unknown : DataVersion switch
+    internal ProjectionBannerDataSchema Banner => DataVersion switch
         {
+            4554 => ProjectionBannerDataSchema.RegistryLayers,
+            _ when Schema == ProjectionVisualDataSchema.Unknown => ProjectionBannerDataSchema.Unknown,
             1139 or 1343 => ProjectionBannerDataSchema.ShortCodeDamageColor,
             3839 or 3953 or 3955 or 4082 or 4189 or 4325 or 4671 or 4786 or 4790 or 4903 or 5023 or 5126 => ProjectionBannerDataSchema.RegistryLayers,
             _ => ProjectionBannerDataSchema.ShortCodeDyeColor

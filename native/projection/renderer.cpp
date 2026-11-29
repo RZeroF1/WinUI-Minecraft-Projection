@@ -8,8 +8,10 @@
 #include <wrl/client.h>
 #include <vector>
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <cmath>
+#include <memory>
 #include <unordered_set>
 #include <microsoft.ui.xaml.media.dxinterop.h>
 
@@ -25,29 +27,128 @@ struct Vertex
 };
 static_assert(sizeof(Vertex) == 36);
 
-enum MeshMaterial { Opaque = 0, Cutout = 1, Translucent = 2, OrderedCutout = 3, Additive = 4 };
+enum MeshMaterial
+{
+    Opaque = 0, Cutout = 1, Translucent = 2, OrderedCutout = 3, Additive = 4,
+    EndPortal = 5, EndGateway = 6, BeamCore = 7, BeamGlow = 8
+};
+
+static bool IsPortal(int mode)
+{
+    return mode == EndPortal || mode == EndGateway;
+}
 
 static int DrawPass(int mode)
 {
     switch (mode)
     {
+    case EndPortal:
+    case EndGateway:
+    case BeamCore: return 0;
     case OrderedCutout: return 2;
     case Additive: return 3;
+    case BeamGlow:
     case Translucent: return 4;
     default: return mode;
     }
 }
+
+struct BatchFrame
+{
+    int batchIndex;
+    XMFLOAT4X4 transform;
+    XMFLOAT2 uvOffset;
+};
+static_assert(sizeof(BatchFrame) == 76 && offsetof(BatchFrame, transform) == 4 && offsetof(BatchFrame, uvOffset) == 68);
+
+struct BatchFrameEx
+{
+    BatchFrame frame;
+    XMFLOAT2 uvScale;
+};
+static_assert(sizeof(BatchFrameEx) == 84 && offsetof(BatchFrameEx, uvScale) == 76);
+
+struct DrawConstants
+{
+    XMFLOAT4X4 viewProjection;
+    XMFLOAT4X4 transform;
+    XMFLOAT4 materialClip;
+    XMFLOAT4 frame;
+    XMFLOAT2 viewport;
+    XMFLOAT2 uvScale;
+    XMFLOAT4 textureFrame;
+};
+static_assert(sizeof(DrawConstants) == 192);
+
+struct TextureFrame
+{
+    int index;
+    int durationTicks;
+};
+static_assert(sizeof(TextureFrame) == 8);
+
+struct TextureAnimation
+{
+    struct Entry
+    {
+        double endTick;
+        int index;
+    };
+
+    std::vector<Entry> frames;
+    double evaluatedTicks = std::nan("");
+    XMFLOAT4 sample{};
+    int interpolation = 0;
+
+    XMFLOAT4 Evaluate(double ticks)
+    {
+        ticks = std::floor(ticks);
+        if (ticks != evaluatedTicks)
+        {
+            const auto duration = frames.back().endTick;
+            auto phase = std::fmod(ticks, duration);
+            if (phase < 0)
+                phase += duration;
+            auto current = std::upper_bound(frames.begin(), frames.end(), phase,
+                [](double time, const Entry& entry) { return time < entry.endTick; });
+            if (current == frames.end())
+            {
+                current = frames.begin();
+                phase = 0;
+            }
+            auto next = current + 1;
+            if (next == frames.end())
+                next = frames.begin();
+            const auto start = current == frames.begin() ? 0 : (current - 1)->endTick;
+            const auto fraction = interpolation && next->index != current->index
+                ? (float)((phase - start) / (current->endTick - start))
+                : 0.0f;
+            sample = { (float)current->index, (float)next->index, fraction, (float)interpolation };
+            evaluatedTicks = ticks;
+        }
+        return sample;
+    }
+};
 
 struct Mesh
 {
     ComPtr<ID3D11Buffer> vertices;
     ComPtr<ID3D11Buffer> indices;
     ComPtr<ID3D11ShaderResourceView> texture;
+    ComPtr<ID3D11ShaderResourceView> secondaryTexture;
+    std::shared_ptr<TextureAnimation> textureAnimation;
     unsigned indexCount = 0;
     int mode = 0;
     unsigned long long bytes = 0;
     unsigned long long textureBytes = 0;
-    float center[3]{};
+    unsigned long long secondaryTextureBytes = 0;
+    XMFLOAT3 center{};
+    XMFLOAT3 drawCenter{};
+    XMFLOAT4X4 transform{};
+    XMFLOAT2 uvOffset{};
+    XMFLOAT2 uvScale{ 1, 1 };
+    bool dynamic = false;
+    bool useTransform = false;
 };
 
 struct DecodedTexture
@@ -55,7 +156,9 @@ struct DecodedTexture
     ComPtr<ID3D11ShaderResourceView> view;
     UINT width = 0;
     UINT height = 0;
+    UINT layers = 1;
     bool hasTransparency = false;
+    std::shared_ptr<TextureAnimation> animation;
 };
 
 struct Renderer
@@ -75,6 +178,7 @@ struct Renderer
     ComPtr<ID3D11RasterizerState> rasterizer;
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11SamplerState> filteredSampler;
+    ComPtr<ID3D11SamplerState> wrapSampler;
     ComPtr<ID3D11BlendState> blend;
     ComPtr<ID3D11BlendState> additive;
     ComPtr<ID3D11DepthStencilState> noDepthWrite;
@@ -82,6 +186,7 @@ struct Renderer
     std::vector<Mesh> meshes;
     std::vector<Mesh> sliceMeshes;
     unsigned long long meshBytes = 0;
+    double ticks = 0;
     int clipAxis = -1;
     float clipMinimum = 0;
     float clipMaximum = 0;
@@ -226,11 +331,37 @@ struct Renderer
         const char* shader = R"(
 cbuffer Camera : register(b0) {
     row_major float4x4 vp;
+    row_major float4x4 transform;
     float4 params;
+    float4 frame;
+    float2 viewport;
+    float2 uvScale;
+    float4 textureFrame;
 };
 Texture2D tex : register(t0);
+Texture2D secondaryTex : register(t1);
+Texture2DArray animatedTex : register(t2);
 SamplerState pointSampler : register(s0);
 SamplerState filteredSampler : register(s1);
+SamplerState wrapSampler : register(s2);
+static const float3 portalColors[16] = {
+    float3(0.022087, 0.098399, 0.110818),
+    float3(0.011892, 0.095924, 0.089485),
+    float3(0.027636, 0.101689, 0.100326),
+    float3(0.046564, 0.109883, 0.114838),
+    float3(0.064901, 0.117696, 0.097189),
+    float3(0.063761, 0.086895, 0.123646),
+    float3(0.084817, 0.111994, 0.166380),
+    float3(0.097489, 0.154120, 0.091064),
+    float3(0.106152, 0.131144, 0.195191),
+    float3(0.097721, 0.110188, 0.187229),
+    float3(0.133516, 0.138278, 0.148582),
+    float3(0.070006, 0.243332, 0.235792),
+    float3(0.196766, 0.142899, 0.214696),
+    float3(0.047281, 0.315338, 0.321970),
+    float3(0.204675, 0.390010, 0.302066),
+    float3(0.080955, 0.314821, 0.661491)
+};
 struct In {
     float3 position : POSITION;
     float3 normal : NORMAL;
@@ -241,28 +372,88 @@ struct Out {
     float4 position : SV_POSITION;
     float2 uv : TEXCOORD;
     float4 color : COLOR;
-    float3 world : WORLD;
+    float2 clipDistances : TEXCOORD1;
 };
 Out VS(In input) {
     Out output;
-    output.position = mul(float4(input.position, 1), vp);
-    output.uv = input.uv;
+    float4 world = float4(input.position, 1);
+    if (frame.w != 0)
+        world = mul(world, transform);
+    output.clipDistances = float2(1, 1);
+    if (params.y > -0.5) {
+        float coordinate = params.y < 0.5 ? world.x :
+            params.y < 1.5 ? world.y : world.z;
+        output.clipDistances = float2(coordinate - params.z, params.w - coordinate);
+    }
+    output.position = mul(world, vp);
+    output.uv = input.uv * uvScale + frame.xy;
     output.color = input.color;
-    output.world = input.position;
     return output;
 }
+float3 PortalLayer(float2 projected, int index) {
+    float layer = index + 1.0;
+    float angle = radians((layer * layer * 4321.0 + layer * 9.0) * 2.0);
+    float sine, cosine;
+    sincos(angle, sine, cosine);
+    float2 rotated = float2(cosine * projected.x - sine * projected.y,
+                            sine * projected.x + cosine * projected.y);
+    float2 offset = float2(17.0 / layer, (2.0 + layer / 1.5) * (frame.z * 1.5));
+    float2 uv = (rotated * ((4.5 - layer / 4.0) * 2.0) + offset) * 0.5 + 0.25;
+    return secondaryTex.SampleLevel(wrapSampler, uv, 0).rgb * portalColors[index];
+}
+float4 SampleAnimation(float2 uv, float frameIndex, bool beam, bool pointSample) {
+    float3 address = float3(uv, frameIndex);
+    if (beam)
+        return animatedTex.SampleLevel(wrapSampler, address, 0);
+    return pointSample ? animatedTex.SampleLevel(pointSampler, address, 0)
+                       : animatedTex.Sample(filteredSampler, address);
+}
 float4 PS(Out input) : SV_TARGET {
-    if (params.y > -0.5) {
-        float coordinate = params.y < 0.5 ? input.world.x :
-            params.y < 1.5 ? input.world.y : input.world.z;
-        clip(coordinate - params.z);
-        clip(params.w - coordinate);
+    clip(input.clipDistances);
+    if (params.x == 5 || params.x == 6) {
+        uint skyWidth, skyHeight;
+        tex.GetDimensions(skyWidth, skyHeight);
+        uint2 targetSize = (uint2)viewport;
+        uint2 screenPixel2 = (uint2)input.position.xy * 2 + 1;
+        screenPixel2.y = targetSize.y * 2 - screenPixel2.y;
+        uint2 skyPixel = screenPixel2 * uint2(skyWidth, skyHeight) / (targetSize * 2);
+        float2 projected = input.position.xy / viewport;
+        projected.y = 1.0 - projected.y;
+        float3 color = tex.Load(int3(skyPixel, 0)).rgb * portalColors[0];
+        [unroll]
+        for (int index = 0; index < 15; ++index)
+            color += PortalLayer(projected, index);
+        if (params.x == 6)
+            color += PortalLayer(projected, 15);
+        return float4(color, 1);
     }
     uint tw, th;
-    tex.GetDimensions(tw, th);
+    bool animated = textureFrame.x >= 0;
+    bool beam = params.x == 7 || params.x == 8;
+    if (animated) {
+        uint layers;
+        animatedTex.GetDimensions(tw, th, layers);
+    } else {
+        tex.GetDimensions(tw, th);
+    }
     float footprint = max(length(ddx(input.uv) * float2(tw, th)), length(ddy(input.uv) * float2(tw, th)));
     bool cutout = params.x == 1 || params.x == 3;
-    float4 color = (cutout || footprint <= 1 ? tex.SampleLevel(pointSampler, input.uv, 0) : tex.Sample(filteredSampler, input.uv)) * input.color;
+    bool pointSample = cutout || footprint <= 1;
+    float4 sampleColor;
+    if (animated) {
+        sampleColor = SampleAnimation(input.uv, textureFrame.x, beam, pointSample);
+        if (textureFrame.z > 0) {
+            float4 next = SampleAnimation(input.uv, textureFrame.y, beam, pointSample);
+            float4 interpolated = lerp(sampleColor, next, textureFrame.z);
+            if (textureFrame.w == 2)
+                interpolated.a = sampleColor.a;
+            sampleColor = interpolated;
+        }
+    } else {
+        sampleColor = beam ? tex.SampleLevel(wrapSampler, input.uv, 0) :
+            (pointSample ? tex.SampleLevel(pointSampler, input.uv, 0) : tex.Sample(filteredSampler, input.uv));
+    }
+    float4 color = sampleColor * input.color;
     if (cutout)
         clip(color.a - 0.1);
 
@@ -316,7 +507,7 @@ float4 PS(Out input) : SV_TARGET {
             return hr;
 
         D3D11_BUFFER_DESC constantDesc{};
-        constantDesc.ByteWidth = 80;
+        constantDesc.ByteWidth = sizeof(DrawConstants);
         constantDesc.Usage = D3D11_USAGE_DEFAULT;
         constantDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         hr = device->CreateBuffer(&constantDesc, nullptr, &constant);
@@ -338,6 +529,13 @@ float4 PS(Out input) : SV_TARGET {
         samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
         samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
         hr = device->CreateSamplerState(&samplerDesc, &sampler);
+        if (FAILED(hr))
+            return hr;
+
+        auto wrapSamplerDesc = samplerDesc;
+        wrapSamplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+        wrapSamplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+        hr = device->CreateSamplerState(&wrapSamplerDesc, &wrapSampler);
         if (FAILED(hr))
             return hr;
 
@@ -428,12 +626,10 @@ float4 PS(Out input) : SV_TARGET {
         auto view = XMMatrixLookAtLH(eyeVector, lookVector, XMVectorSet(0, 1, 0, 0));
         auto projection = XMMatrixPerspectiveFovLH(
             XM_PIDIV4, (float)width / (float)height, 0.01f, 100000.0f);
-        struct Constants
-        {
-            XMFLOAT4X4 matrix;
-            float params[4]{};
-        } constants;
-        XMStoreFloat4x4(&constants.matrix, view * projection);
+        DrawConstants constants{};
+        XMStoreFloat4x4(&constants.viewProjection, view * projection);
+        constants.viewport = { (float)width, (float)height };
+        const auto gameTime = (float)(std::fmod(ticks, 24000.0) / 24000.0);
 
         context->IASetInputLayout(layout.Get());
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -442,10 +638,8 @@ float4 PS(Out input) : SV_TARGET {
         ID3D11Buffer* constantBuffer = constant.Get();
         context->VSSetConstantBuffers(0, 1, &constantBuffer);
         context->PSSetConstantBuffers(0, 1, &constantBuffer);
-        ID3D11SamplerState* samplerState = sampler.Get();
-        context->PSSetSamplers(0, 1, &samplerState);
-        ID3D11SamplerState* filteredState = filteredSampler.Get();
-        context->PSSetSamplers(1, 1, &filteredState);
+        ID3D11SamplerState* samplers[] = { sampler.Get(), filteredSampler.Get(), wrapSampler.Get() };
+        context->PSSetSamplers(0, ARRAYSIZE(samplers), samplers);
 
         std::vector<Mesh*> ordered;
         ordered.reserve(meshes.size() + sliceMeshes.size());
@@ -453,34 +647,38 @@ float4 PS(Out input) : SV_TARGET {
             ordered.push_back(&mesh);
         for (auto& mesh : sliceMeshes)
             ordered.push_back(&mesh);
-        auto distance = [&](Mesh* mesh)
+        auto distance = [&](const Mesh* mesh)
         {
-            float result = 0;
-            for (int i = 0; i < 3; ++i)
-            {
-                float delta = mesh->center[i] - eye[i];
-                result += delta * delta;
-            }
-            return result;
+            const float deltaX = mesh->drawCenter.x - eye[0];
+            const float deltaY = mesh->drawCenter.y - eye[1];
+            const float deltaZ = mesh->drawCenter.z - eye[2];
+            return deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
         };
         std::stable_sort(ordered.begin(), ordered.end(), [&](Mesh* left, Mesh* right)
         {
-            if (left->mode != right->mode)
-                return DrawPass(left->mode) < DrawPass(right->mode);
-            return left->mode == Translucent && distance(left) > distance(right);
+            const auto leftPass = DrawPass(left->mode);
+            const auto rightPass = DrawPass(right->mode);
+            if (leftPass != rightPass)
+                return leftPass < rightPass;
+            return leftPass == DrawPass(Translucent) && distance(left) > distance(right);
         });
 
         for (auto* mesh : ordered)
         {
-            auto blendState = mesh->mode == Translucent ? blend.Get() : mesh->mode == Additive ? additive.Get() : nullptr;
-            auto depthState = mesh->mode == OrderedCutout ? orderedCutoutDepth.Get() : nullptr;
-            if (mesh->mode == Translucent || mesh->mode == Additive) depthState = noDepthWrite.Get();
+            const bool translucent = DrawPass(mesh->mode) == DrawPass(Translucent);
+            auto blendState = translucent ? blend.Get() : mesh->mode == Additive ? additive.Get() : nullptr;
+            auto depthState = mesh->mode == OrderedCutout || IsPortal(mesh->mode) || mesh->mode == BeamCore
+                ? orderedCutoutDepth.Get()
+                : nullptr;
+            if (translucent || mesh->mode == Additive)
+                depthState = noDepthWrite.Get();
             context->OMSetBlendState(blendState, nullptr, 0xffffffff);
             context->OMSetDepthStencilState(depthState, 0);
-            constants.params[0] = (float)mesh->mode;
-            constants.params[1] = (float)clipAxis;
-            constants.params[2] = clipMinimum;
-            constants.params[3] = clipMaximum;
+            constants.materialClip = { (float)mesh->mode, (float)clipAxis, clipMinimum, clipMaximum };
+            constants.transform = mesh->transform;
+            constants.frame = { mesh->uvOffset.x, mesh->uvOffset.y, gameTime, mesh->useTransform ? 1.0f : 0.0f };
+            constants.uvScale = mesh->uvScale;
+            constants.textureFrame = mesh->textureAnimation ? mesh->textureAnimation->Evaluate(ticks) : XMFLOAT4{ -1, 0, 0, 0 };
             context->UpdateSubresource(constant.Get(), 0, nullptr, &constants, 0, 0);
 
             ID3D11Buffer* vertexBuffer = mesh->vertices.Get();
@@ -488,8 +686,12 @@ float4 PS(Out input) : SV_TARGET {
             UINT offset = 0;
             context->IASetVertexBuffers(0, 1, &vertexBuffer, &stride, &offset);
             context->IASetIndexBuffer(mesh->indices.Get(), DXGI_FORMAT_R32_UINT, 0);
-            ID3D11ShaderResourceView* texture = mesh->texture.Get();
-            context->PSSetShaderResources(0, 1, &texture);
+            ID3D11ShaderResourceView* textures[] = {
+                mesh->textureAnimation ? nullptr : mesh->texture.Get(),
+                mesh->secondaryTexture.Get(),
+                mesh->textureAnimation ? mesh->texture.Get() : nullptr
+            };
+            context->PSSetShaderResources(0, ARRAYSIZE(textures), textures);
             context->DrawIndexed(mesh->indexCount, 0, 0);
         }
         if (!present)
@@ -535,6 +737,7 @@ API int __cdecl renderer_clear(Renderer* renderer)
     renderer->meshes.clear();
     renderer->sliceMeshes.clear();
     renderer->meshBytes = 0;
+    renderer->ticks = 0;
     return S_OK;
 }
 
@@ -542,6 +745,7 @@ API int __cdecl renderer_clear_slice(Renderer* renderer)
 {
     if (renderer == nullptr)
         return E_INVALIDARG;
+    renderer->context->ClearState();
     for (const auto& mesh : renderer->sliceMeshes)
         renderer->meshBytes -= mesh.bytes;
     renderer->sliceMeshes.clear();
@@ -562,20 +766,37 @@ API int __cdecl renderer_clip(
     return S_OK;
 }
 
-API int __cdecl renderer_mesh(
+static unsigned long long TextureBytes(const DecodedTexture* texture)
+{
+    unsigned long long bytes = 0;
+    for (UINT width = texture->width, height = texture->height;;)
+    {
+        bytes += static_cast<unsigned long long>(width) * height * 4;
+        if (width == 1 && height == 1)
+            return bytes * texture->layers;
+        width = std::max(1u, width / 2);
+        height = std::max(1u, height / 2);
+    }
+}
+
+API int __cdecl renderer_mesh_ex(
     Renderer* renderer,
     const Vertex* vertices,
     unsigned vertexCount,
     const unsigned* indices,
     unsigned indexCount,
     DecodedTexture* decodedTexture,
+    DecodedTexture* secondaryTexture,
     int mode,
-    int slice)
+    int slice,
+    int dynamic) try
 {
     if (renderer == nullptr || vertices == nullptr || indices == nullptr ||
         decodedTexture == nullptr || !decodedTexture->view || vertexCount == 0 || indexCount == 0 ||
         vertexCount > 10000000 || indexCount > 30000000 ||
-        decodedTexture->width > 16384 || decodedTexture->height > 16384)
+        mode < Opaque || mode > BeamGlow || (slice && dynamic) ||
+        IsPortal(mode) != (secondaryTexture != nullptr) ||
+        (secondaryTexture && (!secondaryTexture->view || secondaryTexture->animation || decodedTexture->animation)))
         return E_INVALIDARG;
     for (unsigned i = 0; i < indexCount; ++i)
         if (indices[i] >= vertexCount)
@@ -584,12 +805,14 @@ API int __cdecl renderer_mesh(
     Mesh mesh;
     mesh.indexCount = indexCount;
     mesh.mode = mode;
+    mesh.dynamic = dynamic != 0;
     for (unsigned i = 0; i < vertexCount; ++i)
     {
-        mesh.center[0] += vertices[i].x / vertexCount;
-        mesh.center[1] += vertices[i].y / vertexCount;
-        mesh.center[2] += vertices[i].z / vertexCount;
+        mesh.center.x += vertices[i].x / vertexCount;
+        mesh.center.y += vertices[i].y / vertexCount;
+        mesh.center.z += vertices[i].z / vertexCount;
     }
+    mesh.drawCenter = mesh.center;
 
     D3D11_BUFFER_DESC vertexDesc{};
     vertexDesc.ByteWidth = vertexCount * sizeof(Vertex);
@@ -614,10 +837,12 @@ API int __cdecl renderer_mesh(
         return hr;
 
     mesh.texture = decodedTexture->view;
-    for (UINT w = decodedTexture->width, h = decodedTexture->height;; w = std::max(1u, w / 2), h = std::max(1u, h / 2))
+    mesh.textureAnimation = decodedTexture->animation;
+    mesh.textureBytes = TextureBytes(decodedTexture);
+    if (secondaryTexture)
     {
-        mesh.textureBytes += static_cast<unsigned long long>(w) * h * 4;
-        if (w == 1 && h == 1) break;
+        mesh.secondaryTexture = secondaryTexture->view;
+        mesh.secondaryTextureBytes = TextureBytes(secondaryTexture);
     }
 
     mesh.bytes =
@@ -627,6 +852,106 @@ API int __cdecl renderer_mesh(
     (slice ? renderer->sliceMeshes : renderer->meshes).push_back(std::move(mesh));
     renderer->meshBytes += meshBytes;
     return S_OK;
+}
+catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
+
+API int __cdecl renderer_mesh(
+    Renderer* renderer,
+    const Vertex* vertices,
+    unsigned vertexCount,
+    const unsigned* indices,
+    unsigned indexCount,
+    DecodedTexture* decodedTexture,
+    int mode,
+    int slice)
+{
+    return renderer_mesh_ex(renderer, vertices, vertexCount, indices, indexCount, decodedTexture, nullptr, mode, slice, 0);
+}
+
+static HRESULT ApplyFrame(
+    Renderer* renderer,
+    const BatchFrame* frames,
+    const BatchFrameEx* extendedFrames,
+    unsigned frameCount,
+    double ticks,
+    volatile LONG* cancelled) try
+{
+    if (!renderer || !std::isfinite(ticks) || (frameCount && !frames && !extendedFrames) ||
+        frameCount > renderer->meshes.size())
+        return E_INVALIDARG;
+
+    struct PreparedFrame
+    {
+        const BatchFrame* update;
+        XMFLOAT3 drawCenter;
+        XMFLOAT2 uvScale;
+        bool useTransform;
+    };
+    std::vector<PreparedFrame> prepared;
+    prepared.reserve(frameCount);
+    for (unsigned index = 0; index < frameCount; ++index)
+    {
+        const auto& frame = extendedFrames ? extendedFrames[index].frame : frames[index];
+        const auto uvScale = extendedFrames ? extendedFrames[index].uvScale : XMFLOAT2{ 1, 1 };
+        if (frame.batchIndex < 0 || (size_t)frame.batchIndex >= renderer->meshes.size())
+            return E_INVALIDARG;
+        const auto& mesh = renderer->meshes[frame.batchIndex];
+        const auto& transform = frame.transform;
+        if (!mesh.dynamic || transform._14 != 0 || transform._24 != 0 || transform._34 != 0 ||
+            transform._44 != 1 || !std::isfinite(frame.uvOffset.x) || !std::isfinite(frame.uvOffset.y) ||
+            !std::isfinite(uvScale.x) || !std::isfinite(uvScale.y))
+            return E_INVALIDARG;
+        for (const auto& row : transform.m)
+            for (const auto value : row)
+                if (!std::isfinite(value))
+                    return E_INVALIDARG;
+
+        const auto matrix = XMLoadFloat4x4(&transform);
+        PreparedFrame update{ &frame, {}, uvScale, !XMMatrixIsIdentity(matrix) };
+        XMStoreFloat3(&update.drawCenter, XMVector3Transform(XMLoadFloat3(&mesh.center), matrix));
+        if (!std::isfinite(update.drawCenter.x) || !std::isfinite(update.drawCenter.y) || !std::isfinite(update.drawCenter.z))
+            return E_INVALIDARG;
+        prepared.push_back(update);
+    }
+
+    std::sort(prepared.begin(), prepared.end(), [](const auto& left, const auto& right)
+    {
+        return left.update->batchIndex < right.update->batchIndex;
+    });
+    for (size_t index = 1; index < prepared.size(); ++index)
+        if (prepared[index - 1].update->batchIndex == prepared[index].update->batchIndex)
+            return E_INVALIDARG;
+
+    HRESULT status = renderer->device->GetDeviceRemovedReason();
+    if (FAILED(status))
+        return status;
+    if (cancelled && InterlockedCompareExchange(cancelled, 0, 0) != 0)
+        return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+
+    for (const auto& update : prepared)
+    {
+        auto& mesh = renderer->meshes[update.update->batchIndex];
+        mesh.transform = update.update->transform;
+        mesh.uvOffset = update.update->uvOffset;
+        mesh.uvScale = update.uvScale;
+        mesh.drawCenter = update.drawCenter;
+        mesh.useTransform = update.useTransform;
+    }
+    renderer->ticks = ticks;
+    return S_OK;
+}
+catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
+
+API int __cdecl renderer_apply_frame(
+    Renderer* renderer, const BatchFrame* frames, unsigned frameCount, double ticks, volatile LONG* cancelled)
+{
+    return ApplyFrame(renderer, frames, nullptr, frameCount, ticks, cancelled);
+}
+
+API int __cdecl renderer_apply_frame_ex(
+    Renderer* renderer, const BatchFrameEx* frames, unsigned frameCount, double ticks, volatile LONG* cancelled)
+{
+    return ApplyFrame(renderer, nullptr, frames, frameCount, ticks, cancelled);
 }
 
 struct ImageComScope {
@@ -778,6 +1103,105 @@ API int __cdecl renderer_texture_create(
 }
 catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
 
+API int __cdecl renderer_texture_create_animation(
+    Renderer* renderer,
+    const unsigned char* png,
+    unsigned pngSize,
+    unsigned frameWidth,
+    unsigned frameHeight,
+    const TextureFrame* frames,
+    unsigned frameCount,
+    int interpolation,
+    DecodedTexture** result,
+    int* hasTransparency) try
+{
+    if (!result || !hasTransparency)
+        return E_INVALIDARG;
+    *result = nullptr;
+    *hasTransparency = 0;
+    if (!renderer || !frames || frameCount == 0 || frameCount > 1048576 ||
+        !frameWidth || !frameHeight || interpolation < 0 || interpolation > 2)
+        return E_INVALIDARG;
+
+    UINT width = 0, height = 0;
+    std::vector<BYTE> pixels;
+    HRESULT hr = DecodeImage(png, pngSize, width, height, pixels);
+    if (FAILED(hr))
+        return hr;
+    if (width % frameWidth || height % frameHeight)
+        return E_INVALIDARG;
+    const auto columns = width / frameWidth;
+    const auto layers = columns * (height / frameHeight);
+    if (layers == 0 || layers > D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION)
+        return E_INVALIDARG;
+
+    auto animation = std::make_shared<TextureAnimation>();
+    animation->interpolation = interpolation;
+    animation->frames.reserve(frameCount);
+    double endTick = 0;
+    for (unsigned index = 0; index < frameCount; ++index)
+    {
+        const auto& frame = frames[index];
+        if (frame.index < 0 || (unsigned)frame.index >= layers || frame.durationTicks <= 0)
+            return E_INVALIDARG;
+        endTick += frame.durationTicks;
+        animation->frames.push_back({ endTick, frame.index });
+    }
+
+    D3D11_TEXTURE2D_DESC description{};
+    description.Width = frameWidth;
+    description.Height = frameHeight;
+    description.ArraySize = layers;
+    description.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    description.SampleDesc.Count = 1;
+    description.Usage = D3D11_USAGE_DEFAULT;
+    description.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    description.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+    ComPtr<ID3D11Texture2D> texture;
+    hr = renderer->device->CreateTexture2D(&description, nullptr, &texture);
+    if (FAILED(hr))
+        return hr;
+    texture->GetDesc(&description);
+
+    auto decoded = std::make_unique<DecodedTexture>();
+    D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+    view.Format = description.Format;
+    view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+    view.Texture2DArray.MipLevels = description.MipLevels;
+    view.Texture2DArray.ArraySize = layers;
+    hr = renderer->device->CreateShaderResourceView(texture.Get(), &view, &decoded->view);
+    if (FAILED(hr))
+        return hr;
+
+    for (UINT layer = 0; layer < layers; ++layer)
+    {
+        const auto firstRow = layer / columns * frameHeight;
+        const auto firstColumn = layer % columns * frameWidth;
+        const auto* framePixels = pixels.data() + (firstRow * width + firstColumn) * 4;
+        renderer->context->UpdateSubresource(texture.Get(),
+            D3D11CalcSubresource(0, layer, description.MipLevels), nullptr, framePixels, width * 4, 0);
+    }
+    renderer->context->GenerateMips(decoded->view.Get());
+    hr = renderer->device->GetDeviceRemovedReason();
+    if (FAILED(hr))
+        return hr;
+
+    for (size_t index = 3; index < pixels.size(); index += 4)
+        if (pixels[index] != 255)
+        {
+            decoded->hasTransparency = true;
+            break;
+        }
+    decoded->width = frameWidth;
+    decoded->height = frameHeight;
+    decoded->layers = layers;
+    decoded->animation = std::move(animation);
+    *hasTransparency = decoded->hasTransparency ? 1 : 0;
+    *result = decoded.release();
+    return S_OK;
+}
+catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
+
 API void __cdecl renderer_texture_destroy(DecodedTexture* texture)
 {
     delete texture;
@@ -819,8 +1243,12 @@ API unsigned long long __cdecl renderer_memory(Renderer* renderer)
     auto addTextures = [&](const std::vector<Mesh>& meshes)
     {
         for (const auto& mesh : meshes)
+        {
             if (mesh.texture && textures.insert(mesh.texture.Get()).second)
                 bytes += mesh.textureBytes;
+            if (mesh.secondaryTexture && textures.insert(mesh.secondaryTexture.Get()).second)
+                bytes += mesh.secondaryTextureBytes;
+        }
     };
     addTextures(renderer->meshes);
     addTextures(renderer->sliceMeshes);

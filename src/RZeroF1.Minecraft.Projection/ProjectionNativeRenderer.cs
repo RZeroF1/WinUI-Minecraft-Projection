@@ -1,15 +1,25 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 namespace RZeroF1.Minecraft.Projection;
 
+[StructLayout(LayoutKind.Sequential, Pack = 4)]
+internal readonly record struct ProjectionBatchFrame(int BatchIndex, Matrix4x4 Transform, Vector2 UvOffset)
+{
+    internal Vector2 UvScale { get; init; } = Vector2.One;
+}
+
 internal sealed class ProjectionNativeRenderer : IDisposable
 {
+    private const int EndPortal = 5;
+    private const int EndGateway = 6;
+    private const int BeamGlow = 8;
+
     private nint _renderer;
     private uint _width;
     private uint _height;
     private bool _disposed;
     private readonly Dictionary<string, DecodedTexture> _decodedTextures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DecodedTexture> _sceneAnimations = new(StringComparer.OrdinalIgnoreCase);
 
     internal bool IsCreated => _renderer != 0;
 
@@ -26,8 +36,8 @@ internal sealed class ProjectionNativeRenderer : IDisposable
         if (_renderer == 0)
             return Task.CompletedTask;
         Check(Native.Clear(_renderer));
-        ReleaseDecodedTextures();
-        return UploadBatchesAsync(scene.Batches, scene.TexturePng, slice: false, cancellationToken);
+        ReleaseSceneTextures();
+        return UploadBatchesAsync(scene, slice: false, cancellationToken);
     }
 
     internal Task UploadSliceAsync(
@@ -38,7 +48,7 @@ internal sealed class ProjectionNativeRenderer : IDisposable
         if (_renderer == 0)
             return Task.CompletedTask;
         Check(Native.ClearSlice(_renderer));
-        return UploadBatchesAsync(scene.Batches, scene.TexturePng, slice: true, cancellationToken);
+        return UploadBatchesAsync(scene, slice: true, cancellationToken);
     }
 
     internal void ClearSlice()
@@ -64,7 +74,33 @@ internal sealed class ProjectionNativeRenderer : IDisposable
         if (_renderer != 0)
         {
             Check(Native.Clear(_renderer));
-            ReleaseDecodedTextures();
+            ReleaseSceneTextures();
+        }
+    }
+
+    internal unsafe void ApplyFrame(
+        ReadOnlySpan<ProjectionBatchFrame> frames,
+        double ticks,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!double.IsFinite(ticks))
+            throw new ArgumentOutOfRangeException(nameof(ticks));
+        if (_renderer == 0)
+            return;
+
+        var cancelled = 0;
+        using var registration = cancellationToken.CanBeCanceled
+            ? cancellationToken.UnsafeRegister(static state => Interlocked.Exchange(ref *(int*)(nint)state!, 1), (nint)(&cancelled))
+            : default;
+        fixed (ProjectionBatchFrame* updates = frames)
+        {
+            var result = Native.ApplyFrame(_renderer, updates, (uint)frames.Length, ticks,
+                cancellationToken.CanBeCanceled ? &cancelled : null);
+            if (result == unchecked((int)0x800704C7))
+                cancellationToken.ThrowIfCancellationRequested();
+            Check(result);
         }
     }
 
@@ -113,7 +149,7 @@ internal sealed class ProjectionNativeRenderer : IDisposable
     {
         if (_renderer == 0)
             return;
-        ReleaseDecodedTextures();
+        ReleaseSceneTextures();
         Native.Destroy(_renderer);
         _renderer = 0;
         FeatureLevel = 0;
@@ -121,51 +157,102 @@ internal sealed class ProjectionNativeRenderer : IDisposable
         _height = 0;
     }
 
-    private void ReleaseDecodedTextures()
+    private static void ReleaseTextures(Dictionary<string, DecodedTexture> textures)
     {
-        foreach (var texture in _decodedTextures.Values)
+        foreach (var texture in textures.Values)
             Native.DestroyTexture(texture.Handle);
-        _decodedTextures.Clear();
+        textures.Clear();
     }
 
-    internal void ReleaseDecodedTextureCache() => ReleaseDecodedTextures();
+    private void ReleaseSceneTextures()
+    {
+        ReleaseDecodedTextureCache();
+        ReleaseTextures(_sceneAnimations);
+    }
+
+    internal void ReleaseDecodedTextureCache() => ReleaseTextures(_decodedTextures);
 
     private Task UploadBatchesAsync(
-        IReadOnlyList<ProjectionMaterialBatch> batches,
-        IReadOnlyDictionary<string, byte[]?> textures,
+        ProjectionBakedScene scene,
         bool slice,
         CancellationToken cancellationToken)
     {
-        foreach (var batch in batches)
+        var textures = slice ? new Dictionary<string, DecodedTexture>(StringComparer.OrdinalIgnoreCase) : _decodedTextures;
+        var animations = slice ? new Dictionary<string, DecodedTexture>(StringComparer.OrdinalIgnoreCase) : _sceneAnimations;
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!_decodedTextures.TryGetValue(batch.TextureId, out var texture))
+            foreach (var batch in scene.Batches)
             {
-                textures.TryGetValue(batch.TextureId, out var png);
-                texture = Native.DecodeTexture(_renderer, png);
-                _decodedTextures.Add(batch.TextureId, texture);
-            }
-            unsafe
-            {
-                fixed (ProjectionMeshVertex* vertices = batch.Vertices)
-                fixed (uint* indices = batch.Indices)
+                cancellationToken.ThrowIfCancellationRequested();
+                var isPortal = batch.Mode is EndPortal or EndGateway;
+                var effect = batch.Mode is >= EndPortal and <= BeamGlow;
+                var texture = isPortal
+                    ? GetTexture(scene, textures, batch.TextureId, requirePng: true)
+                    : GetBatchTexture(scene, textures, animations, batch.TextureId, effect);
+                var secondary = isPortal
+                    ? GetTexture(scene, textures, batch.SecondaryTextureId
+                        ?? throw new InvalidDataException("An end portal batch requires a secondary texture."), requirePng: true).Handle
+                    : 0;
+                var isDynamic = !slice && batch.Motion is not null;
+                var mode = batch.Mode == 0 && texture.HasTransparency ? 1 : batch.Mode;
+                unsafe
                 {
-                    var mode = batch.Mode == 0 && texture.HasTransparency
-                        ? 1
-                        : batch.Mode;
-                    Check(Native.Mesh(
-                        _renderer,
-                        vertices,
-                        (uint)batch.Vertices.Length,
-                        indices,
-                        (uint)batch.Indices.Length,
-                        texture.Handle,
-                        mode,
-                        slice ? 1 : 0));
+                    fixed (ProjectionMeshVertex* vertices = batch.Vertices)
+                    fixed (uint* indices = batch.Indices)
+                    {
+                        var vertexCount = (uint)batch.Vertices.Length;
+                        var indexCount = (uint)batch.Indices.Length;
+                        var sliceFlag = slice ? 1 : 0;
+                        Check(effect || isDynamic
+                            ? Native.MeshEx(_renderer, vertices, vertexCount, indices, indexCount,
+                                texture.Handle, secondary, mode, sliceFlag, isDynamic ? 1 : 0)
+                            : Native.Mesh(_renderer, vertices, vertexCount, indices, indexCount,
+                                texture.Handle, mode, sliceFlag));
+                    }
                 }
             }
+            return Task.CompletedTask;
         }
-        return Task.CompletedTask;
+        finally
+        {
+            if (slice)
+            {
+                ReleaseTextures(textures);
+                ReleaseTextures(animations);
+            }
+        }
+    }
+
+    private DecodedTexture GetBatchTexture(
+        ProjectionBakedScene scene,
+        Dictionary<string, DecodedTexture> textures,
+        Dictionary<string, DecodedTexture> animations,
+        string textureId,
+        bool requirePng)
+    {
+        if (animations.TryGetValue(textureId, out var texture) ||
+            (animations != _sceneAnimations && _sceneAnimations.TryGetValue(textureId, out texture)))
+            return texture;
+        if (!scene.MaterialAnimations.TryGetValue(textureId, out var animation))
+            return GetTexture(scene, textures, textureId, requirePng);
+        texture = Native.DecodeAnimation(_renderer, animation);
+        animations.Add(textureId, texture);
+        return texture;
+    }
+
+    private DecodedTexture GetTexture(ProjectionBakedScene scene, Dictionary<string, DecodedTexture> textures,
+        string textureId, bool requirePng)
+    {
+        if (!textures.TryGetValue(textureId, out var texture) &&
+            (textures == _decodedTextures || !_decodedTextures.TryGetValue(textureId, out texture)))
+        {
+            scene.TexturePng.TryGetValue(textureId, out var png);
+            texture = Native.DecodeTexture(_renderer, png, requirePng);
+            textures.Add(textureId, texture);
+        }
+        if (requirePng && texture.IsFallback)
+            throw new InvalidDataException($"An effect batch requires a valid PNG for '{textureId}'.");
+        return texture;
     }
 
     public void Dispose()
@@ -192,15 +279,53 @@ internal sealed class ProjectionNativeRenderer : IDisposable
             CallingConvention = CallingConvention.Cdecl)]
         public static extern void DestroyTexture(nint texture);
 
-        public static DecodedTexture DecodeTexture(nint renderer, byte[]? png)
+        public static DecodedTexture DecodeTexture(nint renderer, byte[]? png, bool requirePng)
         {
+            if (requirePng && png is null)
+                throw new InvalidDataException("An effect batch texture is missing.");
+            var isFallback = png is null;
             png ??= ProjectionTextureLoader.MissingPng;
             var result = CreateTexture(renderer, png, (uint)png.Length, out var texture, out var hasTransparency);
-            if (result == unchecked((int)0x80070057) || (result & unchecked((int)0xffffff00)) == unchecked((int)0x88982f00))
-                result = CreateTexture(renderer, ProjectionTextureLoader.MissingPng, (uint)ProjectionTextureLoader.MissingPng.Length, out texture, out hasTransparency);
+            if (!requirePng && (result == unchecked((int)0x80070057) ||
+                (result & unchecked((int)0xffffff00)) == unchecked((int)0x88982f00)))
+            {
+                isFallback = true;
+                var fallback = ProjectionTextureLoader.MissingPng;
+                result = CreateTexture(renderer, fallback, (uint)fallback.Length, out texture, out hasTransparency);
+            }
             Check(result);
-            return new DecodedTexture(texture, hasTransparency != 0);
+            return new DecodedTexture(texture, hasTransparency != 0, isFallback);
         }
+
+        [DllImport("rzero_projection_d3d11", EntryPoint = "renderer_texture_create_animation",
+            CallingConvention = CallingConvention.Cdecl)]
+        private static extern unsafe int CreateAnimation(
+            nint renderer, byte[] png, uint pngSize, uint frameWidth, uint frameHeight,
+            TextureFrame* frames, uint frameCount, int interpolation, out nint texture, out int hasTransparency);
+
+        public static unsafe DecodedTexture DecodeAnimation(nint renderer, ProjectionTextureAnimation animation)
+        {
+            IReadOnlyList<ProjectionTextureFrame> timeline = animation.Frames;
+            var frames = new TextureFrame[timeline.Count];
+            for (var index = 0; index < frames.Length; index++)
+            {
+                var frame = timeline[index];
+                frames[index] = new TextureFrame(frame.Index, frame.DurationTicks);
+            }
+            var png = animation.AtlasPng;
+            var interpolation = animation.Interpolation == ProjectionTextureInterpolation.Unknown
+                ? ProjectionTextureInterpolation.Discrete : animation.Interpolation;
+            fixed (TextureFrame* entries = frames)
+            {
+                Check(CreateAnimation(renderer, png, (uint)png.Length, checked((uint)animation.FrameWidth),
+                    checked((uint)animation.FrameHeight), entries, (uint)frames.Length, (int)interpolation,
+                    out var texture, out var hasTransparency));
+                return new DecodedTexture(texture, hasTransparency != 0, IsFallback: false);
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        private readonly record struct TextureFrame(int Index, int DurationTicks);
 
         [DllImport("rzero_projection_d3d11", EntryPoint = "renderer_create",
             CallingConvention = CallingConvention.Cdecl)]
@@ -238,6 +363,25 @@ internal sealed class ProjectionNativeRenderer : IDisposable
             int mode,
             int slice);
 
+        [DllImport("rzero_projection_d3d11", EntryPoint = "renderer_mesh_ex",
+            CallingConvention = CallingConvention.Cdecl)]
+        public static extern unsafe int MeshEx(
+            nint renderer,
+            ProjectionMeshVertex* vertices,
+            uint vertexCount,
+            uint* indices,
+            uint indexCount,
+            nint texture,
+            nint secondaryTexture,
+            int mode,
+            int slice,
+            int isDynamic);
+
+        [DllImport("rzero_projection_d3d11", EntryPoint = "renderer_apply_frame_ex",
+            CallingConvention = CallingConvention.Cdecl)]
+        public static extern unsafe int ApplyFrame(
+            nint renderer, ProjectionBatchFrame* frames, uint frameCount, double ticks, int* cancelled);
+
         [DllImport("rzero_projection_d3d11", EntryPoint = "renderer_camera",
             CallingConvention = CallingConvention.Cdecl)]
         public static extern int Camera(
@@ -262,5 +406,5 @@ internal sealed class ProjectionNativeRenderer : IDisposable
         public static extern int Pixels(nint renderer, [Out] byte[] pixels, uint size);
     }
 
-    private readonly record struct DecodedTexture(nint Handle, bool HasTransparency);
+    private readonly record struct DecodedTexture(nint Handle, bool HasTransparency, bool IsFallback);
 }

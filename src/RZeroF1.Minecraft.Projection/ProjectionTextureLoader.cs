@@ -3,7 +3,12 @@ using System.Text.Json;
 
 namespace RZeroF1.Minecraft.Projection;
 
-internal sealed record ProjectionTextureImage(byte[] Png, bool HasTransparency, string? Failure = null);
+internal sealed record ProjectionTextureImage(byte[] Png, bool HasTransparency, string? Failure = null)
+{
+    internal ProjectionTextureAnimation? Animation { get; init; }
+    internal bool AnimationHasTransparency { get; init; }
+    internal string? AnimationLimit { get; init; }
+}
 
 internal static class ProjectionTextureLoader
 {
@@ -32,6 +37,8 @@ internal static class ProjectionTextureLoader
             var frameWidth = (int)width;
             var frameHeight = (int)height;
             var frameIndex = 0;
+            ProjectionTextureAnimation? timeline = null;
+            string? animationLimit = null;
             if (metadata is not null)
             {
                 using var json = JsonDocument.Parse(metadata);
@@ -41,11 +48,11 @@ internal static class ProjectionTextureLoader
                     var hasHeight = animation.TryGetProperty("height", out var h);
                     frameWidth = hasWidth ? w.GetInt32() : hasHeight ? (int)width : (int)Math.Min(width, height);
                     frameHeight = hasHeight ? h.GetInt32() : hasWidth ? (int)height : (int)Math.Min(width, height);
-                    if (animation.TryGetProperty("frames", out var frames) && frames.GetArrayLength() > 0)
-                    {
-                        var first = frames[0];
-                        frameIndex = first.ValueKind == JsonValueKind.Number ? first.GetInt32() : first.GetProperty("index").GetInt32();
-                    }
+                    if (frameWidth <= 0 || frameHeight <= 0 || width % frameWidth != 0 || height % frameHeight != 0)
+                        return new(MissingPng, false, "InvalidAnimationMetadata");
+                    var tiles = checked((int)width / frameWidth * ((int)height / frameHeight));
+                    (timeline, frameIndex, animationLimit) = ProjectionTextureAnimation.Parse(
+                        animation, png, frameWidth, frameHeight, tiles);
                 }
             }
             if (frameWidth <= 0 || frameHeight <= 0 || width % frameWidth != 0 || height % frameHeight != 0 ||
@@ -59,7 +66,14 @@ internal static class ProjectionTextureLoader
             var transparent = false;
             for (var i = 3; i < frame.Length; i += 4)
                 transparent |= frame[i] != 255;
-            return new(ProjectionPng.EncodeBgra(frame, frameWidth, frameHeight), transparent);
+            var animatedTransparency = transparent;
+            if (timeline is not null)
+                for (var alpha = 3; !animatedTransparency && alpha < bytes.Length; alpha += 4)
+                    animatedTransparency = bytes[alpha] != 255;
+            return new(ProjectionPng.EncodeBgra(frame, frameWidth, frameHeight), transparent)
+            {
+                Animation = timeline, AnimationLimit = animationLimit, AnimationHasTransparency = animatedTransparency
+            };
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException)
         {

@@ -31,6 +31,8 @@ internal sealed class ProjectionResourceSet : IDisposable
     private static long _nextGeneration;
     private readonly FileStream _clientStream;
     private ProjectionVersionSelection? _clientSelection;
+    private LegacyProfile? _legacyProfile;
+    private LegacyTerrainAtlas? _legacyTerrainAtlas;
     internal long Generation { get; private set; } = Interlocked.Increment(ref _nextGeneration);
 
     internal ProjectionVersionSelection SelectClient(CancellationToken cancellationToken)
@@ -51,10 +53,13 @@ internal sealed class ProjectionResourceSet : IDisposable
                 hash.AppendData(buffer, 0, count);
             }
             cancellationToken.ThrowIfCancellationRequested();
-            return _clientSelection = ProjectionVersionProfile.SelectClient(Convert.ToHexString(hash.GetHashAndReset()));
+            var identity = Convert.ToHexString(hash.GetHashAndReset());
+            _legacyProfile = LegacyProfile.Select(identity);
+            return _clientSelection = ProjectionVersionProfile.SelectClient(identity);
         }
         finally { _clientStream.Position = position; }
     }
+    internal LegacyProfile? LegacyProfileForSelectedClient => _legacyProfile;
     private bool _modelsLoaded;
     private readonly Dictionary<string, ProjectionTextureImage> _images = new(StringComparer.OrdinalIgnoreCase);
     private bool _assetIndexLoaded;
@@ -74,7 +79,8 @@ internal sealed class ProjectionResourceSet : IDisposable
     }
 
     internal string ClientJarPath { get; }
-    internal long CachedBytes => _cachedBytes + _derivedTextureBytes + _assetObjectBytes + (_sprites?.EstimatedCpuBytes ?? 0);
+    internal long CachedBytes => _cachedBytes + _derivedTextureBytes + _assetObjectBytes +
+        (_sprites?.EstimatedCpuBytes ?? 0) + (_legacyTerrainAtlas?.EstimatedCpuBytes ?? 0);
     internal IReadOnlyList<string> Warnings => _warnings;
     internal IReadOnlySet<string> ForceTranslucent => _forceTranslucent;
     internal IReadOnlyDictionary<string, ProjectionBlockModelDefinition> Models { get; private set; } =
@@ -89,6 +95,7 @@ internal sealed class ProjectionResourceSet : IDisposable
         Generation = Interlocked.Increment(ref _nextGeneration);
         _cache.Clear();
         _images.Clear();
+        _legacyTerrainAtlas = null;
         _derivedTextureBytes = 0;
         _assetObjectCache.Clear();
         _assetIndexHashes.Clear();
@@ -405,12 +412,35 @@ internal sealed class ProjectionResourceSet : IDisposable
     {
         if (textureId == "__missing__") return new(ProjectionTextureLoader.MissingPng, false);
         if (_images.TryGetValue(textureId, out var image)) return image;
-        var path = ResourcePath(textureId, "textures", ".png");
-        image = ProjectionTextureLoader.Load(Read(path), Read(path + ".mcmeta"));
-        if (_cachedBytes + image.Png.Length <= MaxCachedBytes)
+        if (_legacyProfile is not null && LegacyTextureKey.TryParse(textureId, out var legacy))
+        {
+            if (legacy.Tile is int tile)
+            {
+                _legacyTerrainAtlas ??= LegacyTerrainAtlas.Load(this);
+                image = _legacyTerrainAtlas.ReadTile(tile);
+            }
+            else
+            {
+                var path = legacy.ResourcePath!;
+                try { image = ProjectionTextureLoader.Load(Read(path), Read(path + ".mcmeta")); }
+                catch (InvalidDataException) { image = new(ProjectionTextureLoader.MissingPng, false, "LegacyTextureResourceInvalid"); }
+            }
+        }
+        else
+        {
+            var path = ResourcePath(textureId, "textures", ".png");
+            image = ProjectionTextureLoader.Load(Read(path), Read(path + ".mcmeta"));
+        }
+        if (image.AnimationLimit is { } limit && _warnings.Count < 500)
+        {
+            var warning = $"{limit}: {textureId}";
+            if (!_warnings.Contains(warning)) _warnings.Add(warning);
+        }
+        var retainedBytes = image.Png.LongLength + (image.Animation?.EstimatedCpuBytes ?? 0);
+        if (_cachedBytes + retainedBytes <= MaxCachedBytes)
         {
             _images[textureId] = image;
-            _cachedBytes += image.Png.Length;
+            _cachedBytes += retainedBytes;
         }
         return image;
     }
@@ -766,6 +796,7 @@ internal sealed class ProjectionResourceSet : IDisposable
         _layers.Clear();
         _cache.Clear();
         _images.Clear();
+        _legacyTerrainAtlas = null;
         _derivedTextureBytes = 0;
         _assetObjectCache.Clear();
         _assetObjectBytes = 0;

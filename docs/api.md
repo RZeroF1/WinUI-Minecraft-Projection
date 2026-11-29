@@ -1,5 +1,55 @@
 # API 与宿主接入
 
+## 世界上下文与动画
+
+`ProjectionRenderOptions.WorldContext` 接受 `IProjectionWorldContext` 的只读快照。坐标使用投影文档的方块坐标，宿主负责映射到实际世界。`DimensionId` 和包含两端的 `WorldBounds` 可分别缺省。`GetBlock` 可以返回 `ProjectionWorldBlock.Unknown`、`Air` 或 `FromState(state)`。已知投影内容优先，区域之间留白或越界查询可由宿主补充。从加载开始到清理或替换该文档，快照应保持稳定并允许后台烘焙线程读取。切片和切包会复用同一快照。
+
+`IProjectionWorldEffectsContext` 可进一步提供折跃门年龄、冷却、潮涌核心活动状态等观测。活塞依赖承载方块的移动状态与方向，可由 `GetMovingPistonProgress` 提供当前进度。信标需要有效底座和可判定的光柱路径。`RenderDiagnostics` 可区分缺少世界数据、资源加载失败与部分可见。
+
+```csharp
+using var session = new ProjectionSession(new ProjectionRenderOptions
+{
+    WorldContext = worldSnapshot,
+    EnableAnimation = true
+});
+session.AttachSurfaceRenderer(surfaceIUnknown, pixelWidth, pixelHeight);
+await session.LoadAsync(projectionPath, clients, cancellationToken: cancellationToken);
+var samples = new Dictionary<ProjectionPosition, ProjectionBlockAnimationInput>
+{
+    [chestPosition] = new(Chest: new(PreviousOpenness: 0, Openness: 1))
+};
+session.SetAnimationInputs(new ProjectionAnimationInputs(samples), cancellationToken);
+session.SetAnimationTime(0.5, cancellationToken);
+var halfOpen = await session.CapturePngAsync(cancellationToken);
+session.ResumeAnimation();
+```
+
+时间单位为游戏 tick，实时播放按每秒 20 tick 推进。`AnimationTime` 是最近应用的帧时间，`IsAnimationPlaying` 表示时钟是否运行。`SetAnimationTime` 接受 0 至 2⁵² 的有限数值，支持小数与反向跳时。`PauseAnimation()` 采样并暂停。`ResetAnimation()` 暂停在 tick 0，保留当前输入。`SetAnimationInputs(null)` 清除宿主提供的部件样本。首次加载及重新加载文档会清空输入并暂停在 0。应用资源包保留时钟和输入并重建该代际的模板。所有帧操作、截图及资源变更应由所属线程串行执行。在未启用动画或没有文档的 session 上操作动画会抛出 `InvalidOperationException`。无效时间会抛出 `ArgumentOutOfRangeException`。
+
+箱盖、附魔台书本和刷怪笼旋转可以使用相邻原版 tick 的采样值。宿主在切换相邻采样时调用 `SetAnimationInputs`。钟使用敲击方向和敲击时刻，旗面使用实际世界坐标和对应的世界时间。文档身处的世界位置、玩家交互与刷怪等事件需要独立观测。纹理序列按 `.png.mcmeta` 的帧索引与持续时间更新。切片使用与主场景相同的时间，源方块数量按原坐标统计。
+
+| 世界机制 | 输入与适用边界 |
+|---|---|
+| 移动活塞 | 读取 `blockState`、`facing`、`extending`、`source` 和进度，按源 DataVersion 解码方向字段。旧管线的短杆、终点隐藏和静止底座剔面使用不同的渲染配方。支持普通模型的快照。数字 `blockId/blockData` 活塞载荷、红石时序及任意世界形状剔面仍有限制。 |
+| 信标 | 核对首层底座与已知遮光路径，按玻璃颜色生成分段。宿主可提供状态的遮光值。没有世界上界或可判定路径时报告未知。 |
+| 末地门户、折跃门 | 现代端点使用天空与门户图层两张纹理。折跃门逐面查询邻居，年龄、冷却和维度高度影响光束。时间只能在已观察的事件内推进。1.16.5 的历史门户表面保留 `Unsupported`。 |
+| 潮涌核心 | 根据可判定的水域与框架，或宿主的实际活动/猎杀观测，选择外壳、笼体、风和眼睛。眼睛跟随相机，局部时钟可由宿主提供。 |
+| 材质时间 | 一个动画纹理最多 2,048 个图块，超出纹理数组层数保留首帧并警告。帧次序、每帧持续时间与插值由元数据驱动。历史保留当前帧 alpha 与较新 RGBA 插值按已核验客户端选择，未核验插值策略报告限制。 |
+
+信标、门户与潮涌效果的本轮 CPU/资源端点为 1.16.5、1.17.1、1.19.2、1.20.6、1.21.4、1.21.5、1.21.8、1.21.9、1.21.11、26.1、26.1.2、26.2、26.3、26.4-snapshot-6、26.4-snapshot-7。每个端点仍分别判断资源、输入和机制。`RenderDiagnostics` 描述烘焙时的贡献，后续播放只更新画面参数。世界效果和移动模型的 `Model` 字段可包含失败或受限的具体原因。
+
+## 数字版本输入
+
+`ProjectionFormat.LegacySchematic` 对应 `Materials=Alpha` 的 MCEdit `.schematic`，`ProjectionFormat.LegacyAlphaChunk` 对应带 `Level` 的单个 16×128×16 `.dat` 区块。`Blocks` 与 `Data` 的长度和索引按各自格式校验，`.schematic` 支持 `AddBlocks` 高位。无 DataVersion 的文件以调用者选择的客户端解释，请把对应 JAR 放在候选列表首位。数字渲染器按 JAR 身份选择 terrain atlas 或按名称分开的纹理。未登记 ID、Metadata 和渲染类型保留源方块与诊断。仅含 `level.dat` 的世界元数据、Region 容器和 Anvil 分段区块缺少此入口所需的平面方块数组。
+
+| 资源布局 | 经核验的精确客户端 |
+|---|---|
+| 根目录 `terrain.png` | a1.1.0、a1.2.6、b1.7.3、1.0、1.2.5、1.4.7 |
+| `textures/blocks` 单独图块 | 1.5.2 |
+| `assets/minecraft/textures/blocks` | 1.6.4、1.7.10 |
+
+基础面、交叉植物、火把、作物、梯子和仙人掌等共享配方仍逐 ID 与 Metadata 判定。a1.1.0 与 1.2.5 还验证了各自的楼梯及栅栏规则。同编号在不同时代可有不同定义。源坐标与材料表保留数字身份；SDK 不尝试自动猜测无版本文件的年代。模型、相机和切片在居中坐标系内绘制，远离世界原点的区块仍保留局部方块尺寸。
+
 ## 嵌入物品与实体
 
 `LoadAsync` 和 `ApplyResourcePackAsync` 在烘焙场景时读取源投影的 Block Entity 数据，并用目标客户端和当前覆盖包解析模型。营火使用四个 `fixed` 槽位，考古方块按 `dusted` 和命中面显露一个 `fixed` 物品，展示架使用三个 `on_shelf` 槽位，宝库使用 `shared_data.display_item` 和 `ground`。宝库采用固定旋转和可复现的堆叠偏移。`chiseled_bookshelf` 的占槽外观由普通方块模型产生。
@@ -55,7 +105,7 @@ byte[] png = await session.CapturePngAsync(cancellationToken);
 ProjectionMemorySnapshot diagnostics = session.CaptureDiagnostics();
 ```
 
-示例中的路径、指针、尺寸、进度对象与取消令牌由宿主提供。应在加载之前连接渲染器；连接本身不会把之前已加载的 CPU 场景自动上传到新目标。
+示例中的路径、指针、尺寸、进度对象与取消令牌由宿主提供。可以先加载 CPU 场景，再连接渲染器。新目标会上传当前场景与活动切片，并应用已有相机和动画时间。
 
 ## 线程与并发
 
@@ -122,7 +172,7 @@ IReadOnlyList<ClientResourceInfo> clients =
 
 ## 加载与重载
 
-`LoadAsync` 接受 `.litematic` 和 `.schem` 路径，以及客户端、可选资源包、进度和取消令牌：
+`LoadAsync` 接受 `.litematic`、`.schem`、数字 `.schematic` 或单区块 `.dat` 路径，以及客户端、可选资源包、进度和取消令牌。
 
 ```csharp
 await session.LoadAsync(
@@ -260,9 +310,9 @@ P2 的材质角色映射到既有 Opaque、Cutout、Blend 三种 Native 模式�
 
 普通 JSON 和基础流体使用原有烘焙流程。计划按源方块建立，附加贡献不增加材料或切片源块数量。切包创建新资源代际并重新生成计划；计划不以 Palette state 缓存各位置的外观。计划预算为 256 MiB 估算，超限抛出 `InvalidDataException`，不作为某个方块未支持继续执行。场景内存估算包含计划。原有 session 串行调度、取消并等待后释放的线程契约继续适用。
 
-纹理在 Windows x64 的 WIC 路径校验，并按 `.png.mcmeta` 动画尺寸和首个帧序索引静态取帧；无动画元数据的非正方形纹理保留尺寸。单张解码纹理上限为 16M 像素、任一边 16384；超限抛出 `InvalidDataException`，内存不足仍传播，不伪装成缺失材质。加载和烘焙也需要配套 Native DLL，但不要求先连接视口。内部成对初始化/释放线程 COM，支持后台加载；旧 Native DLL 不可与新增图像解码入口的托管程序集混用。
+纹理在 Windows x64 的 WIC 路径校验。关闭动画时，按 `.png.mcmeta` 动画尺寸和首个帧序索引静态取帧；启用动画时，受支持的材质按 Session 时间采样。无动画元数据的非正方形纹理保留尺寸。单张解码纹理上限为 16M 像素、任一边 16384；超限抛出 `InvalidDataException`，内存不足仍传播，不伪装成缺失材质。加载和烘焙也需要配套 Native DLL，但不要求先连接视口。内部成对初始化/释放线程 COM，支持后台加载；旧 Native DLL 不可与新增图像解码入口的托管程序集混用。
 
-基础流体处理邻接、层级高度和面剔除，水走 Alpha Blend、岩浆走不透明深度。目前没有完整原版流体模拟、含水流体几何、动画时钟、复杂 Block Entity Renderer、生物群系光照或高级阴影。含水方块的普通几何保留，并单独输出能力诊断。
+基础流体处理邻接、层级高度和面剔除，水走 Alpha Blend、岩浆走不透明深度。Session 动画时钟不推进流体模拟。完整含水流体几何、生物群系光照和高级阴影仍未实现；含水方块的普通几何保留，并单独输出能力诊断。Block Entity Renderer 的支持范围见上文逐机制说明。
 
 `CapturePngAsync` 在原生端重新绘制当前场景但不呈现，随后回读颜色纹理并编码为 PNG。需要已连接渲染器，并从其所属线程调用：
 
@@ -286,7 +336,7 @@ Console.WriteLine($"GPU 估算：{snapshot.GpuBytes} 字节");
 
 加载、客户端发现、资源包替换、切片及截图接口接受 `CancellationToken`。支持检查取消的位置可能抛出 `OperationCanceledException`；宿主需要等待操作结束后再清理或发起下一次修改。
 
-加载及 GPU 上传不提供事务回滚。取消或异常后，不能假定旧文档、网格或切片状态完整；应清理并重新加载。设备丢失、尺寸调整或绘制失败时，停止帧回调，断开并重建渲染器，然后重新加载场景。没有自动设备恢复流程。
+`LoadAsync` 开始时清理当前场景。失败后可重新加载。指定动画时间或输入时，取消检查位于整组帧参数提交前，失败时保留上一帧。切包或上传切片边界失败时，session 会尝试恢复此前的场景和切片；若恢复上传失败，会断开目标并保留 CPU 场景。设备丢失、尺寸调整或绘制失败时，停止帧回调并断开目标，再连接有效目标。连接会重新上传已加载的场景。
 
 无效投影可能抛出 `ProjectionFormatException`、`IOException` 或相关解析异常。没有可读客户端、未连接就截图或未加载就替换资源包等状态错误抛出 `InvalidOperationException`；参数错误按接口抛出 `ArgumentException` 及其派生类型。原生错误通过 HRESULT 映射为托管异常。
 
@@ -302,6 +352,6 @@ Console.WriteLine($"GPU 估算：{snapshot.GpuBytes} 字节");
 4. 清空 `Image.Source` 或 `ImageBrush.ImageSource`，解除宿主事件订阅。
 5. 调用 `Dispose`；重复释放不会重复销毁资源。
 
-`DetachRenderer` 释放原生渲染器及其 COM 引用，但不清理 CPU 文档；重新连接不会自动重新上传文档，仍需重新加载。`Dispose` 先销毁渲染器，再释放场景和资源归档。
+`DetachRenderer` 释放原生渲染器及其 COM 引用，但保留 CPU 场景。在目标所属线程重新连接时，SDK 会重新上传已加载的场景与活动切片，并恢复相机和最近的动画帧，无需重新读取投影。`Dispose` 先销毁渲染器，再释放场景和资源归档。
 
 仅支持 Windows x64。其他 Runtime Identifier 会使 SDK 构建显式失败。

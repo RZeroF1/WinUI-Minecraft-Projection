@@ -18,7 +18,8 @@ internal static class ProjectionEntityDisplay
     private static readonly string[] Dyes = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
         "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"];
 
-    internal static void Render(ProjectionEmbeddedView view, ProjectionEntityVisual entity, ProjectionEmbeddedProfile profile)
+    internal static void Render(ProjectionEmbeddedView view, ProjectionEntityVisual entity, ProjectionEmbeddedProfile profile,
+        bool animate = false, bool classicSpawner = false)
     {
         var fields = entity.Data.Fields!;
         ProjectionVisualValue? Field(string key) => fields.GetValueOrDefault(key);
@@ -35,9 +36,14 @@ internal static class ProjectionEntityDisplay
         var extent = type switch { "minecraft:spider" => 1.4f, "minecraft:sheep" => 1.3f,
             "minecraft:slime" => .52f * size, _ => 1 };
         var modelScale = type == "minecraft:cave_spider" ? .7f : type == "minecraft:slime" ? size * .999f : 1;
-        var root = Matrix4x4.CreateTranslation(0, -1.501f, 0) * Matrix4x4.CreateScale(-1, -1, 1) *
-            Matrix4x4.CreateRotationY(MathF.PI) * Matrix4x4.CreateScale(modelScale * .53125f / Math.Max(1, extent)) *
-            Matrix4x4.CreateRotationX(-MathF.PI / 6) * Matrix4x4.CreateTranslation(.5f, .2f, .5f);
+        var origin = new Vector3(.5f, .2f, .5f);
+        var model = Matrix4x4.CreateTranslation(0, -1.501f, 0) * Matrix4x4.CreateScale(-1, -1, 1) *
+            Matrix4x4.CreateRotationY(MathF.PI);
+        var root = model * Matrix4x4.CreateScale(modelScale * .53125f / Math.Max(1, extent)) *
+            Matrix4x4.CreateRotationX(-MathF.PI / 6) * Matrix4x4.CreateTranslation(origin);
+        var motion = !animate ? null : classicSpawner
+            ? ProjectionAnimationPoses.ClassicSpawner(root, model * Matrix4x4.CreateScale(modelScale))
+            : ProjectionAnimationPoses.Spawner(origin);
 
         void Layer(string name, ProjectionPartGraph graph, string texture, int height, ProjectionMaterialRole role = ProjectionMaterialRole.Cutout, uint tint = 0xffffffff)
         {
@@ -49,7 +55,7 @@ internal static class ProjectionEntityDisplay
                 if (tint != 0xffffffff)
                     foreach (var part in parts)
                         for (var index = 0; index < part.Vertices.Length; index++) part.Vertices[index].Color = tint;
-                view.Add(name + "(" + texture + ")", parts);
+                view.Add(name + "(" + texture + ")", motion is null ? parts : ProjectionAnimationPoses.WithMotion(parts, motion));
             });
         }
         switch (type)

@@ -6,7 +6,9 @@ namespace RZeroF1.Minecraft.Projection;
 public enum ProjectionFormat
 {
     Litematic,
-    SpongeSchematic
+    SpongeSchematic,
+    LegacySchematic,
+    LegacyAlphaChunk
 }
 
 public readonly record struct ProjectionPosition(int X, int Y, int Z)
@@ -78,6 +80,10 @@ public sealed class ProjectionDocument
 {
     internal Guid Identity { get; } = Guid.NewGuid();
     internal ProjectionBlockEntityStore BlockEntities { get; init; } = ProjectionBlockEntityStore.Empty;
+    internal IReadOnlyList<ProjectionWorldBounds> CoveredRegions { get; init; } = [];
+    internal double CenterOnAxis(int axis) => ((double)Min.GetAxis(axis) + Max.GetAxis(axis) + 1) * .5;
+    internal Vector3 ScenePosition(ProjectionPosition position) => new(
+        (float)(position.X - CenterOnAxis(0)), (float)(position.Y - CenterOnAxis(1)), (float)(position.Z - CenterOnAxis(2)));
     public required string Name { get; init; }
     public required string SourcePath { get; init; }
     public required ProjectionFormat Format { get; init; }
@@ -107,7 +113,7 @@ public sealed class ProjectionDocument
                 state.Key.Length * 2L +
                 state.Properties.Sum(pair => (pair.Key.Length + pair.Value.Length) * 2L + 32L));
             var regionBytes = Regions.Count * 128L;
-            return blockBytes + paletteBytes + regionBytes + BlockEntities.EstimatedCpuBytes;
+            return blockBytes + paletteBytes + regionBytes + CoveredRegions.Count * 24L + BlockEntities.EstimatedCpuBytes;
         }
     }
 }

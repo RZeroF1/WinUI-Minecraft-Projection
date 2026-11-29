@@ -24,7 +24,8 @@ internal sealed record ProjectionRenderPlanInput(ProjectionBlock Block, Projecti
 
 internal sealed record ProjectionOrdinaryResult(bool HasGeometry, string? Failure, bool IsFluid = false,
     bool IsInvisible = false, bool IsPreviewFiltered = false, ProjectionContributionBounds? Bounds = null,
-    IReadOnlyDictionary<ProjectionContributionKind, ProjectionSpecialExecution>? SpecialContributions = null);
+    IReadOnlyDictionary<ProjectionContributionKind, ProjectionSpecialExecution>? SpecialContributions = null,
+    bool? UsesPlaceholder = null);
 
 // P1 composes requirements and actual observations. It owns neither resources nor
 // geometry. Future producers supply observations only after successful execution.
@@ -59,6 +60,22 @@ internal static class ProjectionRenderPlanResolver
             declaration.Recipe is null)
             declaration = new(ProjectionDeclarationStatus.Known, profile.Client.RequestedVersion, type, embeddedRecipe,
                 ProjectionRenderCapabilityRegistry.Vanilla.Providers[embeddedRecipe], ProjectionCapabilityRecipes.Requirements(embeddedRecipe, false));
+        if (declaration.Status == ProjectionDeclarationStatus.UnknownVersion && profile.Client.Embedded is not null)
+        {
+            declaration = ProjectionAnimationCompatibility.Declare(profile.Client, type, path) ?? declaration;
+            var recipe = type switch
+            {
+                "minecraft:piston" when ProjectionModelBaker.SupportsMovedBlock(profile.Client) => "PistonHeadRenderer",
+                "minecraft:beacon" when ProjectionWorldEffects.Supports(profile.Client) => "BeaconRenderer",
+                "minecraft:end_portal" when ProjectionWorldEffects.Supports(profile.Client) => "TheEndPortalRenderer",
+                "minecraft:end_gateway" when ProjectionWorldEffects.Supports(profile.Client) => "TheEndGatewayRenderer",
+                "minecraft:conduit" when ProjectionWorldEffects.Supports(profile.Client) => "ConduitRenderer",
+                _ => null
+            };
+            if (recipe is not null)
+                declaration = new(ProjectionDeclarationStatus.Known, profile.Client.RequestedVersion, type, recipe,
+                    ProjectionRenderCapabilityRegistry.Vanilla.Providers[recipe], ProjectionCapabilityRecipes.Requirements(recipe, false));
+        }
         if (binding.Issue is not null || !state.Name.StartsWith("minecraft:", StringComparison.Ordinal) && type is null)
             declaration = declaration with { Status = ProjectionDeclarationStatus.UnknownType };
         var visual = ProjectionVisualStateAdapter.Adapt(state, binding.PayloadTrusted ? payload : null,
@@ -105,7 +122,7 @@ internal static class ProjectionRenderPlanResolver
         var brokenOrdinary = ordinary.Failure is not null && !expectedAbsent;
         return new(new(position, input.Block.Region), input.DocumentIdentity, input.Profile.ResourceGeneration, input.Profile.Source,
             ordinary.Bounds ?? new(new(position.X, position.Y, position.Z), new((float)position.X + 1, (float)position.Y + 1, (float)position.Z + 1)),
-            declaration, assessment, !ordinary.HasGeometry && !ordinary.IsFluid && !ordinary.IsInvisible && !ordinary.IsPreviewFiltered && (!specialVisible || brokenOrdinary),
+            declaration, assessment, ordinary.UsesPlaceholder ?? (!ordinary.HasGeometry && !ordinary.IsFluid && !ordinary.IsInvisible && !ordinary.IsPreviewFiltered && (!specialVisible || brokenOrdinary)),
             input.DataIssue) { EmbeddedLayers = ordinary.SpecialContributions?.Values.FirstOrDefault(value => value.Layers is not null)?.Layers ?? [] };
     }
 

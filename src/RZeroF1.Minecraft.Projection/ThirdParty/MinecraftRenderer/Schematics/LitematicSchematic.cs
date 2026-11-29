@@ -51,7 +51,9 @@ internal sealed record SchematicRegion(
     SchematicPosition Position,
     SchematicPosition Size,
     IReadOnlyList<SchematicBlockState> Palette,
-    long Volume);
+    long Volume,
+    SchematicPosition Minimum,
+    SchematicPosition Maximum);
 
 internal sealed class LitematicSchematic
 {

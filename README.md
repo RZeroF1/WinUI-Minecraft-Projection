@@ -6,11 +6,13 @@
 
 在已登记的客户端上，营火、考古方块、展示架和宝库通过共享物品模型解析器展示静态内容。普通与试炼刷怪笼可显示猪、羊、史莱姆、蜘蛛和洞穴蜘蛛。`RenderDiagnostics` 可分别检查底座、物品和实体层。版本选择、可表达的状态及限制见 [API 文档](docs/api.md#嵌入物品与实体)。
 
-渲染失败的可见方块使用黑紫占位，`ProjectionSession.RenderDiagnostics` 提供原因、状态和坐标样本；空气与原版有意不可见方块保持不可见。支持元数据驱动的动画静态首帧、世界方向 Cullface、交叉植物和基础邻接流体。复杂方块实体、完整流体动画、含水几何及高级光照仍有限制，详见 [API 文档](docs/api.md)。NuGet 只收录公开内容白名单，CI 同时检查普通包和符号包。
+普通方块模型缺失时使用黑紫占位。`ProjectionSession.RenderDiagnostics` 提供原因、状态和坐标样本。空气、缺少移动样本的活塞载体和未登记的数字模型可以保留源坐标而没有可绘制几何。关闭动画时，纹理元数据选择初始帧。含水几何、流体模拟和高级光照仍有限制。NuGet 使用公开内容白名单，CI 同时检查普通包和符号包。
 
 孤立玻璃板在测试场景中可能只显示为悬浮端帽，默认隐藏。需要保留其原始几何时，使用 `new ProjectionSession(new ProjectionRenderOptions { HideIsolatedGlassPanes = false })`；连接中的玻璃板不受影响，材料统计不因过滤改变。
 
-支持 Litematica `.litematic` 与 Sponge `.schem`。托管程序集面向 `net10.0`，不依赖托管 UI 框架；原生渲染器目前仅支持 Windows x64。
+支持 Litematica `.litematic`、Sponge `.schem`、数字 ID 的 MCEdit Alpha `.schematic` 及单个 Alpha 平面数组区块 `.dat`。历史输入需要选择对应的客户端。数字方块、Metadata 和渲染类型按精确客户端身份适配。托管程序集面向 `net10.0`，原生渲染器面向 Windows x64。
+
+宿主可通过 `ProjectionRenderOptions.WorldContext` 补充投影外的方块与世界高度，用于移动活塞、信标、末地门户、折跃门与潮涌核心。设置 `EnableAnimation = true` 后，可暂停在指定游戏 tick，更新箱盖等部件姿态和纹理帧。运行时输入、版本与缺失数据的处理见 [API 文档](docs/api.md#世界上下文与动画)。
 
 内部保留 Litematic、Sponge v2/v3 的 Block Entity 数据，并分别识别源 DataVersion 和实际客户端资源 Profile。每个源方块可组合普通模型、专用主体和附加贡献；已有底座而缺少文字、物品或效果时报告 `Partial`，保留底座。数据未知、已知为空、资源失败和未实现具有不同状态，详见 [诊断与数据契约](docs/api.md)。
 

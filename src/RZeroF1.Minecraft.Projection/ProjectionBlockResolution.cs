@@ -20,7 +20,8 @@ internal sealed partial class ProjectionModelBaker
         new[] { "north", "east", "south", "west" }.All(direction =>
             state.Properties.TryGetValue(direction, out var connection) && connection == "false");
 
-    private void PrepareBlocks(ProjectionDocument document, CancellationToken cancellationToken)
+    private void PrepareBlocks(ProjectionDocument document, IReadOnlyDictionary<ProjectionPosition, ProjectionBlock> blockMap,
+        CancellationToken cancellationToken)
     {
         _resolved.Clear();
         _diagnostics.Clear();
@@ -35,28 +36,15 @@ internal sealed partial class ProjectionModelBaker
         if (document.Blocks.Count > MaxRenderPlanBytes / 256)
             throw new InvalidDataException("RenderPlanBudgetExceeded");
         _profile = new(_resources.SelectClient(cancellationToken), ProjectionVisualDataProfile.Select(document.DataVersion), _resources.Generation);
+        var worldView = CreateWorldView(document, blockMap);
         var itemResources = new ProjectionItemResourceLibrary(_resources);
         foreach (var block in document.Blocks)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var state = document.Palette[block.StateIndex];
+            if (TryPrepareLegacy(document, block, state, cancellationToken)) continue;
             var planInput = ProjectionRenderPlanResolver.Describe(document, block, state, _profile, cancellationToken);
-            var specialKey = state.Key + "|" + (planInput.Profile.Client.Version?.Id ?? planInput.Profile.Client.RequestedVersion) + "|" + planInput.Profile.Source.DataVersion + "|" +
-                planInput.Visual.BedColor.Status + ":" + planInput.Visual.BedColor.Value + "|" +
-                string.Join(";", planInput.Visual.PotSideDetails.Value?.Select(side => $"{side.Side}:{side.ItemId}:{side.PatternId}:{side.PatternAssetId}:{side.IsDefault}") ?? []) +
-                SpecialAppearanceKey(planInput);
-            if (!_specialTemplates.TryGetValue(specialKey, out var special))
-            {
-                special = planInput.Declaration.Family is ProjectionMechanismFamily.EmbeddedItem or ProjectionMechanismFamily.EmbeddedEntity
-                    ? ProjectionEmbeddedProducer.Build(planInput, _resources, itemResources, cancellationToken)
-                    : ProjectionSpecialModelProducer.TryBuild(state, planInput, _resources, cancellationToken);
-                var bytes = special.Primitives.Sum(primitive => primitive.Vertices.LongLength * 36 + primitive.Indices.LongLength * 4);
-                if (_specialTemplateBytes + bytes <= 16L * 1024 * 1024 && _specialTemplates.Count < 8192)
-                {
-                    _specialTemplates[specialKey] = special;
-                    _specialTemplateBytes += bytes;
-                }
-            }
+            var special = BuildSpecial(document, planInput, worldView, itemResources, cancellationToken);
             if (special.HasGeometry)
             {
                 _specialOutputBytes = checked(_specialOutputBytes + special.Primitives.Sum(part => part.Vertices.LongLength * 36 + part.Indices.LongLength * 4));
@@ -141,14 +129,21 @@ internal sealed partial class ProjectionModelBaker
                 if (failure == "MissingBlockstate" && planInput.MayHaveSpecialBody &&
                     !planInput.Declaration.Requirements.Any(requirement => requirement.Kind == ProjectionContributionKind.BlockModel))
                     failure = "UnsupportedRenderer";
-                var specialBody = special.HasGeometry && planInput.MayHaveSpecialBody;
+                var movedCarrier = planInput.Declaration.Recipe == "PistonHeadRenderer" &&
+                    SupportsMovedBlock(_profile.Client) && special.Contributions.ContainsKey(ProjectionContributionKind.MovedBlock);
+                var specialBody = planInput.MayHaveSpecialBody && (special.HasGeometry || movedCarrier ||
+                    planInput.Declaration.Requirements.Any(requirement =>
+                        requirement.Role == ProjectionContributionRole.SpecialModel &&
+                        special.Contributions.TryGetValue(requirement.Kind, out var execution) &&
+                        execution.State == ProjectionContributionState.KnownEmpty));
                 if (!specialBody || failure is not ("UnsupportedRenderer" or "EmptyModelUnknownIntent" or "MissingBlockstate"))
                     Diagnose(block, state, failure, failedModel, failedTexture);
                 var expectedAbsent = failure is "UnsupportedRenderer" or "EmptyModelUnknownIntent" or "MissingBlockstate";
                 var placeholder = !specialBody || !expectedAbsent;
                 var bounds = placeholder ? new ProjectionContributionBounds(Vector3.Min(Vector3.Zero, special.Bounds.Minimum),
                     Vector3.Max(Vector3.One, special.Bounds.Maximum)) : special.Bounds;
-                CompletePlan(planInput, new(false, failure, Bounds: WorldBounds(bounds, block.Position), SpecialContributions: special.Contributions));
+                CompletePlan(planInput, new(false, failure, Bounds: WorldBounds(bounds, block.Position),
+                    SpecialContributions: special.Contributions, UsesPlaceholder: placeholder));
                 _resolved[block.Position] = placeholder ? [(new("__missing__", 0, 0, false), MissingModel())] : [];
                 continue;
             }
@@ -178,11 +173,46 @@ internal sealed partial class ProjectionModelBaker
             CompletePlan(planInput, new(parts.Count > 0, null, Bounds: combinedBounds, SpecialContributions: special.Contributions));
             if (parts.Count == 1 && IsFullCube(parts[0].Item2) && parts[0].Item2.Elements[0].Faces.Values.All(face =>
                 RenderMode(state.Name, ResolveTexture(parts[0].Item2, face.Texture)) == 0 &&
-                !_resources.LoadTexture(ResolveTexture(parts[0].Item2, face.Texture)).HasTransparency))
+                !HasTransparentFrame(ResolveTexture(parts[0].Item2, face.Texture))))
                 _opaqueFullCubes.Add(block.Position);
             if (state.Properties.TryGetValue("waterlogged", out var waterlogged) && waterlogged == "true")
                 Diagnose(block, state, "WaterloggedFluidUnsupported");
         }
+    }
+
+    private bool HasTransparentFrame(string texture)
+    {
+        var image = _resources.LoadTexture(texture);
+        return image.HasTransparency || _renderOptions.EnableAnimation && image.AnimationHasTransparency;
+    }
+
+    private ProjectionSpecialModelResult BuildSpecial(ProjectionDocument document, ProjectionRenderPlanInput input,
+        ProjectionWorldView world, ProjectionItemResourceLibrary items, CancellationToken token)
+    {
+        if (input.Declaration.Recipe == "PistonHeadRenderer" &&
+            TryBuildMovedBlock(document, input, world, token) is { } moved) return moved;
+        if (input.Declaration.Status == ProjectionDeclarationStatus.Known)
+        {
+            if (ProjectionWorldEffects.Handles(input.Declaration.Recipe))
+                return ProjectionWorldEffects.Build(input, _resources,
+                    ProjectionWorldEffects.Inspect(document, input, world, token, _renderOptions.WorldContext), 0, token);
+        }
+        var key = input.State.Key + "|" + input.Declaration.Status + "|" + input.Declaration.Recipe + "|" + input.DataIssue +
+            "|" + (input.Profile.Client.Version?.Id ?? input.Profile.Client.RequestedVersion) +
+            "|" + input.Profile.Source.DataVersion + "|" + input.Visual.BedColor.Status + ":" + input.Visual.BedColor.Value + "|" +
+            string.Join(";", input.Visual.PotSideDetails.Value?.Select(side =>
+                $"{side.Side}:{side.ItemId}:{side.PatternId}:{side.PatternAssetId}:{side.IsDefault}") ?? []) + SpecialAppearanceKey(input);
+        if (_specialTemplates.TryGetValue(key, out var cached)) return cached;
+        var special = input.Declaration.Family is ProjectionMechanismFamily.EmbeddedItem or ProjectionMechanismFamily.EmbeddedEntity
+            ? ProjectionEmbeddedProducer.Build(input, _resources, items, token, _renderOptions.EnableAnimation)
+            : ProjectionSpecialModelProducer.TryBuild(input.State, input, _resources, token, _renderOptions.EnableAnimation);
+        var bytes = special.Primitives.Sum(part => part.Vertices.LongLength * 36 + part.Indices.LongLength * 4);
+        if (_specialTemplateBytes + bytes <= 16L * 1024 * 1024 && _specialTemplates.Count < 8192)
+        {
+            _specialTemplates[key] = special;
+            _specialTemplateBytes += bytes;
+        }
+        return special;
     }
 
     private static string SpecialAppearanceKey(ProjectionRenderPlanInput input)
@@ -234,7 +264,10 @@ internal sealed partial class ProjectionModelBaker
                 ProjectionContributionState.Unsupported or ProjectionContributionState.UnknownData or ProjectionContributionState.ResourceFailure or
                 ProjectionContributionState.StaticLimited or ProjectionContributionState.InvalidData or ProjectionContributionState.Partial)
                 Diagnose(input.Block, input.State, $"Capability.{plan.Assessment.Result}.{contribution.Requirement.Kind}.{contribution.State}",
-                    contribution.Requirement.Kind is ProjectionContributionKind.ItemContent or ProjectionContributionKind.EntityContent ? contribution.Evidence : null);
+                    contribution.Requirement.Kind is ProjectionContributionKind.ItemContent or ProjectionContributionKind.EntityContent or
+                        ProjectionContributionKind.MovedBlock or ProjectionContributionKind.Beam or ProjectionContributionKind.PortalSurface or
+                        ProjectionContributionKind.WorldEffect || _renderOptions.EnableAnimation && contribution.Requirement.Kind == ProjectionContributionKind.Animation
+                        ? contribution.Evidence : null);
     }
 
     private static ProjectionFaceDirection RotateDirection(ProjectionFaceDirection direction, Matrix4x4 rotation)

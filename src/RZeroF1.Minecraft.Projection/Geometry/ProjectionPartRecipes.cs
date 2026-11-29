@@ -86,6 +86,17 @@ P("lid", new(0, 9, 1), new(0, 0, 0),
 P("lock", new(0, 9, 1), new(0, 0, 0),
             [C(new(0, -2, 14), new(1, 4, 1), new(0, 0), "base", 64, 64, 0, false, [ProjectionFaceDirection.Down, ProjectionFaceDirection.Up, ProjectionFaceDirection.North, ProjectionFaceDirection.East, ProjectionFaceDirection.South])],
             [])]));
+    internal static readonly ProjectionPartGraph ChestLeftSharedHinge = CompleteChestFaces(ChestLeftModern);
+    internal static readonly ProjectionPartGraph ChestRightSharedHinge = CompleteChestFaces(ChestRightModern);
+
+    private static ProjectionPartGraph CompleteChestFaces(ProjectionPartGraph graph) =>
+        new(graph.Name + "CompleteFaces", graph.Root with
+        {
+            Children = graph.Root.Children.Select(node => node with
+            {
+                Cuboids = node.Cuboids.Select(cube => cube with { Faces = null }).ToArray()
+            }).ToArray()
+        });
     internal static readonly ProjectionPartGraph BedHead = new("BedHead", P("root", new(0, 0, 0), new(0, 0, 0),
         [],
         [P("main", new(0, 0, 0), new(0, 0, 0),
@@ -160,10 +171,17 @@ P("bottom", new(1, 0, 1), new(0, 0, 0),
             [])]));
     internal static readonly ProjectionPartGraph BannerStanding = BannerStructure("BannerStanding", true);
     internal static readonly ProjectionPartGraph BannerWall = BannerStructure("BannerWall", false);
+    internal static readonly ProjectionPartGraph BannerStandingSplit = BannerStructure("BannerStandingSplit", true, true);
+    internal static readonly ProjectionPartGraph BannerWallSplit = BannerStructure("BannerWallSplit", false, true);
+    internal static Vector3 BannerSplitPivot(bool wall) => wall ? new(0, -20.5f / 16, 10.5f / 16) : new(0, -44f / 16, 0);
+    internal static readonly ProjectionPartGraph BannerStandingSplitSurface = BannerSurface("BannerStandingSplitSurface", -10, -44, -2, 20, 40);
+    internal static readonly ProjectionPartGraph BannerWallSplitSurface = BannerSurface("BannerWallSplitSurface", -10, -20.5f, 8.5f, 20, 40);
     // BannerRenderer moves the flag pivot to y=-32 before drawing it.
     // Keep the cloth and support in the same model coordinate system.
-    internal static readonly ProjectionPartGraph BannerStandingSurface = BannerSurface("BannerStandingSurface", -10, -32, -2, 20, 40);
-    internal static readonly ProjectionPartGraph BannerWallSurface = BannerSurface("BannerWallSurface", -10, -32, -2, 20, 40);
+    private const float BannerClothY = -32;
+    internal static Vector3 BannerClothPivot => new(0, BannerClothY / 16, 0);
+    internal static readonly ProjectionPartGraph BannerStandingSurface = BannerSurface("BannerStandingSurface", -10, BannerClothY, -2, 20, 40);
+    internal static readonly ProjectionPartGraph BannerWallSurface = BannerSurface("BannerWallSurface", -10, BannerClothY, -2, 20, 40);
     internal static readonly ProjectionPartGraph StandingSignBoard = new("StandingSignBoard", P("root", Vector3.Zero, Vector3.Zero,
         [],
         [P("board", Vector3.Zero, Vector3.Zero,
@@ -331,14 +349,15 @@ P("left_leg", new(1, -5, 0), new(0, 0, 0),
         return ProjectionGeometryBuilder.FromRoot(name, new("root", ProjectionPose.Identity, [], [], [surface]));
     }
 
-    private static ProjectionPartGraph BannerStructure(string name, bool standing)
+    private static ProjectionPartGraph BannerStructure(string name, bool standing, bool split = false)
     {
         var nodes = new List<ProjectionPartNode>();
         if (standing)
             nodes.Add(ProjectionGeometryBuilder.Part("pole", ProjectionPose.Identity,
-                [C(new(-1, -30, -1), new(2, 42, 2), new(44, 0), "base", 64, 64)]));
+                [C(new(-1, split ? -42 : -30, -1), new(2, 42, 2), new(44, 0), "base", 64, 64)]));
+        var pivot = split ? BannerSplitPivot(!standing) * 16 : new Vector3(0, -32, 0);
         nodes.Add(ProjectionGeometryBuilder.Part("bar", ProjectionPose.Identity,
-            [C(new(-10, -32, -1), new(20, 2, 2), new(0, 42), "base", 64, 64)]));
+            [C(pivot + new Vector3(-10, 0, -1), new(20, 2, 2), new(0, 42), "base", 64, 64)]));
         return ProjectionGeometryBuilder.Graph(name, [.. nodes]);
     }
 

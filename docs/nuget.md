@@ -1,5 +1,7 @@
 # NuGet 包
 
+世界采样、部件动画和数字格式适配均通过公开 `ProjectionSession` 使用。动态批次、门户材质与动画纹理使用随包的 `runtimes/win-x64/native/rzero_projection_d3d11.dll`。消费者应部署同一包内的托管与 Native 程序集。
+
 P4 的精确客户端身份与机制组作为 `RZeroF1.Minecraft.Projection.p4-compatibility.json` 嵌入程序集。包消费者沿用 `ProjectionSession` 和 win-x64 D3D11 DLL，加载投影时提供自己的客户端资源。
 
 | 项目 | 值 |

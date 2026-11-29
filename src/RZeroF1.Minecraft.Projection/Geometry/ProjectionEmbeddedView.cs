@@ -93,7 +93,11 @@ internal sealed class ProjectionEmbeddedView(ProjectionResourceSet resources, Ca
         var evidence = string.Join("; ", new[] { recipe }.Concat(_layers).Concat(_issues.Select(issue => $"{issue.State}={issue.Detail}")));
         var ordered = _primitives.Count > 1 ? _primitives.Select(part => part with
             { Material = part.Material with { PreserveOrder = true } }).ToArray() : (IReadOnlyList<ProjectionSpecialPrimitive>)_primitives;
-        return new(visible, ordered, new Dictionary<ProjectionContributionKind, ProjectionSpecialExecution>
-        { [kind] = new(status, evidence, _details.AsReadOnly()) }, Bounds(_primitives));
+        var contributions = new Dictionary<ProjectionContributionKind, ProjectionSpecialExecution>
+        { [kind] = new(status, evidence, _details.AsReadOnly()) };
+        if (kind == ProjectionContributionKind.EntityContent && ordered.Any(part => part.Motion is not null))
+            contributions[ProjectionContributionKind.Animation] = new(S.StaticLimited,
+                "Shared display layers use supplied previous/current spawner spin");
+        return new(visible, ordered, contributions, Bounds(_primitives));
     }
 }

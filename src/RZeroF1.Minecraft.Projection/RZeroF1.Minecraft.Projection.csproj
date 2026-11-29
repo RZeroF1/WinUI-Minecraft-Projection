@@ -9,12 +9,12 @@
     <PackageVersion Condition="'$(PackageVersion)' == ''">0.1.1</PackageVersion>
     <Version Condition="'$(Version)' == ''">$(PackageVersion)</Version>
     <Authors>RZeroF1</Authors>
-    <Description>Windows x64 Minecraft 投影 SDK，提供投影解析、游戏资源加载、模型与网格构建、切片、相机、D3D11 渲染、PNG 截图及资源诊断。</Description>
+    <Description>Windows x64 Minecraft 投影 SDK，支持投影与早期数字格式读取、游戏资源加载、世界效果、局部姿态与纹理动画、切片及 D3D11 截图。</Description>
     <PackageTags>minecraft;projection;litematic;schem;d3d11;rendering;sdk</PackageTags>
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>
-    <PackageReleaseNotes>P4 接入营火、考古方块、展示架、宝库的静态物品，以及普通与试炼刷怪笼的指定实体和图层。跨版本模型解析和分贡献诊断的范围见包内 API 文档。P3 共享图案表面、陶罐组件、字体资源及本地外观接入生产；修正头颅逻辑画布、配方与实例外观缓存。固定生物头按机制完成 20 个精确客户端 CPU/资源验证，陶罐覆盖 14 个客户端；告示牌文字方向及布局仍未通过，完整边界见 API 文档。内部保留 Litematic/Sponge v2/v3 Block Entity，独立识别源数据与客户端 Profile；接入组合贡献计划和 Partial/未知数据诊断；新增共享部件、逻辑 UV、Sprite source 子集和限定资源端点的首批静态专用模型，保留普通模型与流体及原 Native ABI。修复楼梯等矩形面的 UV Lock 旋转拉伸；孤立玻璃板预览过滤默认开启，可显式关闭并保留原始材料统计。修复渲染占位、动画首帧、模型遮挡与旋转、薄面和基础流体；新增分组渲染诊断；限定公开包内容。新增 VirtualSurfaceImageSource GPU 输出，支持 XAML 亚克力叠加；保留 SwapChainPanel 接入，统一截图来源，补充显存估算并修正尺寸状态更新；统一中文文档并提供英文 README。</PackageReleaseNotes>
+    <PackageReleaseNotes>新增受精确客户端约束的移动活塞、信标、末地门户与潮涌核心贡献，宿主可提供只读世界快照。动画支持指定 tick 的局部姿态和纹理更新。MCEdit Alpha 投影及早期单区块可使用独立数字渲染适配器。具体机制、运行时输入与版本限制见包内 API 文档。</PackageReleaseNotes>
     <RepositoryType>git</RepositoryType>
     <RepositoryUrl>https://github.com/RZeroF1/WinUI-Minecraft-Projection</RepositoryUrl>
     <PackageProjectUrl>https://github.com/RZeroF1/WinUI-Minecraft-Projection</PackageProjectUrl>

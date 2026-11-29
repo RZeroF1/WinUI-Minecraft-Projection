@@ -15,10 +15,12 @@ public sealed class ProjectionCamera
     private float _freeYaw;
     private float _freePitch;
     private float _distance = 12;
+    private Vector3 _orbitOffset;
+    private Vector3 _freeOffset;
 
-    public Vector3 OrbitTarget { get; private set; }
+    public Vector3 OrbitTarget => ModelCenter + _orbitOffset;
     public Vector3 ModelCenter { get; private set; }
-    public Vector3 FreePosition { get; private set; }
+    public Vector3 FreePosition => ModelCenter + _freeOffset;
     public ProjectionCameraMode Mode { get; set; }
     public float SceneScale { get; private set; } = 1;
     public float NearDistance { get; private set; } = .08f;
@@ -36,22 +38,19 @@ public sealed class ProjectionCamera
         NearDistance = MathF.Max(.08f, SceneScale * .0005f);
         FarDistance = MathF.Max(4096f, SceneScale * 16f);
         NormalMoveSpeed = MathF.Max(.75f, SceneScale * .12f);
-        ModelCenter = DocumentCenter(document);
-        OrbitTarget = ModelCenter;
+        ModelCenter = new((float)document.CenterOnAxis(0), (float)document.CenterOnAxis(1), (float)document.CenterOnAxis(2));
+        _orbitOffset = Vector3.Zero;
         _distance = Math.Clamp(SceneScale * 1.65f, NearDistance, FarDistance);
         _yaw = MathF.PI * .25f;
         _pitch = MathF.PI * .25f;
-        FreePosition = CurrentOrbitEye;
-        SetFreeDirection(Vector3.Normalize(OrbitTarget - FreePosition));
+        _freeOffset = OrbitEyeOffset;
+        SetFreeDirection(OrbitForward);
     }
 
-    public Vector3 Eye => Mode == ProjectionCameraMode.Free
-        ? FreePosition
-        : CurrentOrbitEye;
-
-    public Vector3 Target => Mode == ProjectionCameraMode.Free
-        ? FreePosition + FreeForward
-        : OrbitTarget;
+    internal Vector3 SceneEye => Mode == ProjectionCameraMode.Free ? _freeOffset : OrbitEyeOffset;
+    internal Vector3 SceneTarget => Mode == ProjectionCameraMode.Free ? _freeOffset + FreeForward : _orbitOffset;
+    public Vector3 Eye => ModelCenter + SceneEye;
+    public Vector3 Target => ModelCenter + SceneTarget;
 
     public Vector3 FreeForward
     {
@@ -67,7 +66,7 @@ public sealed class ProjectionCamera
 
     public Vector3 FreeRight => Vector3.Normalize(Vector3.Cross(Vector3.UnitY, FreeForward));
 
-    public Vector3 OrbitForward => Vector3.Normalize(OrbitTarget - CurrentOrbitEye);
+    public Vector3 OrbitForward => Vector3.Normalize(_orbitOffset - OrbitEyeOffset);
 
     public void LookDirection(Vector3 direction)
     {
@@ -102,20 +101,20 @@ public sealed class ProjectionCamera
     {
         var forward = Mode == ProjectionCameraMode.Free
             ? FreeForward
-            : Vector3.Normalize(OrbitTarget - CurrentOrbitEye);
+            : OrbitForward;
         var right = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, forward));
         var up = Vector3.Normalize(Vector3.Cross(forward, right));
         var amount = Math.Max(.01f, _distance * 1.5f / Math.Max(1f, viewportHeight));
         if (Mode == ProjectionCameraMode.Free)
-            FreePosition += (-right * deltaX + up * deltaY) * amount;
+            _freeOffset += (-right * deltaX + up * deltaY) * amount;
         else
-            OrbitTarget += (-right * deltaX + up * deltaY) * amount;
+            _orbitOffset += (-right * deltaX + up * deltaY) * amount;
     }
 
     public void Zoom(float wheelNotches)
     {
         if (Mode == ProjectionCameraMode.Free)
-            FreePosition += FreeForward * (NormalMoveSpeed * .35f * wheelNotches);
+            _freeOffset += FreeForward * (NormalMoveSpeed * .35f * wheelNotches);
         else
             _distance = Math.Clamp(_distance * MathF.Pow(.9f, wheelNotches), NearDistance, FarDistance);
     }
@@ -125,22 +124,19 @@ public sealed class ProjectionCamera
         if (Mode != ProjectionCameraMode.Free || direction.LengthSquared() == 0)
             return;
         var speed = NormalMoveSpeed * speedScale * (fast ? 4f : 1f) * (precise ? .25f : 1f);
-        FreePosition += Vector3.Normalize(direction) * speed * deltaSeconds;
+        _freeOffset += Vector3.Normalize(direction) * speed * deltaSeconds;
     }
 
     public void Focus()
     {
-        var target = ModelCenter;
         _distance = Math.Clamp(SceneScale * 1.65f, NearDistance, FarDistance);
         if (Mode == ProjectionCameraMode.Free)
         {
-            var direction = Vector3.Normalize(target - FreePosition);
-            if (direction.LengthSquared() < .0001f)
-                direction = Vector3.UnitZ;
+            var direction = _freeOffset.LengthSquared() < .0001f ? Vector3.UnitZ : Vector3.Normalize(-_freeOffset);
             SetFreeDirection(direction);
-            FreePosition = target - direction * _distance;
+            _freeOffset = -direction * _distance;
         }
-        else OrbitTarget = target;
+        else _orbitOffset = Vector3.Zero;
     }
 
     public void Reset(ProjectionDocument document)
@@ -156,14 +152,14 @@ public sealed class ProjectionCamera
             return;
         if (mode == ProjectionCameraMode.Free)
         {
-            FreePosition = CurrentOrbitEye;
-            SetFreeDirection(Vector3.Normalize(OrbitTarget - FreePosition));
+            _freeOffset = OrbitEyeOffset;
+            SetFreeDirection(OrbitForward);
         }
         else
         {
             var forward = FreeForward;
             _distance = Math.Clamp(_distance, NearDistance, FarDistance);
-            OrbitTarget = FreePosition + forward * _distance;
+            _orbitOffset = _freeOffset + forward * _distance;
             var radial = -forward;
             _yaw = MathF.Atan2(radial.Z, radial.X);
             _pitch = MathF.Asin(Math.Clamp(radial.Y, -1f, 1f));
@@ -171,12 +167,12 @@ public sealed class ProjectionCamera
         Mode = mode;
     }
 
-    private Vector3 CurrentOrbitEye
+    private Vector3 OrbitEyeOffset
     {
         get
         {
             var cosPitch = MathF.Cos(_pitch);
-            return OrbitTarget + new Vector3(
+            return _orbitOffset + new Vector3(
                 MathF.Cos(_yaw) * cosPitch,
                 MathF.Sin(_pitch),
                 MathF.Sin(_yaw) * cosPitch) * _distance;
@@ -192,8 +188,4 @@ public sealed class ProjectionCamera
         _freePitch = MathF.Asin(Math.Clamp(direction.Y, -1f, 1f));
     }
 
-    private static Vector3 DocumentCenter(ProjectionDocument document) => new(
-        (document.Min.X + document.Max.X + 1) / 2f,
-        (document.Min.Y + document.Max.Y + 1) / 2f,
-        (document.Min.Z + document.Max.Z + 1) / 2f);
 }

@@ -4,7 +4,7 @@ using MinecraftRenderer.Schematics;
 
 namespace RZeroF1.Minecraft.Projection;
 
-internal static class ProjectionReader
+internal static partial class ProjectionReader
 {
     public static async Task<ProjectionDocument> ReadAsync(
         string path,
@@ -14,19 +14,21 @@ internal static class ProjectionReader
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         options ??= new ProjectionLoadOptions();
-        var extension = Path.GetExtension(path);
-        if (!extension.Equals(".litematic", StringComparison.OrdinalIgnoreCase) &&
-            !extension.Equals(".schem", StringComparison.OrdinalIgnoreCase))
-            throw new ProjectionFormatException("目前支持 .litematic 和 .schem 文件。");
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension is not (".litematic" or ".schem" or ".schematic" or ".dat"))
+            throw new ProjectionFormatException("目前支持 .litematic、.schem、MCEdit .schematic 和 Alpha 单区块 .dat 文件。");
 
         progress?.Report(new ProjectionLoadProgress("read", 0, 1, $"读取 {Path.GetFileName(path)}"));
         cancellationToken.ThrowIfCancellationRequested();
         ProjectionDocument result;
         try
         {
-            result = extension.Equals(".litematic", StringComparison.OrdinalIgnoreCase)
-                ? await ReadLitematicAsync(path, options, progress, cancellationToken)
-                : await ReadSpongeAsync(path, options, progress, cancellationToken);
+            result = extension switch
+            {
+                ".litematic" => await ReadLitematicAsync(path, options, progress, cancellationToken),
+                ".schem" => await ReadSpongeAsync(path, options, progress, cancellationToken),
+                _ => await ReadLegacyAsync(path, extension, options, progress, cancellationToken)
+            };
         }
         catch (Exception exception) when (exception is LitematicFormatException or InvalidDataException or OverflowException or EndOfStreamException)
         { throw new ProjectionFormatException(exception.Message); }
@@ -109,6 +111,9 @@ internal static class ProjectionReader
             Blocks = blocks,
             Palette = palette,
             Regions = regions,
+            CoveredRegions = schematic.Regions.Select(static region => new ProjectionWorldBounds(
+                new ProjectionPosition(region.Minimum.X, region.Minimum.Y, region.Minimum.Z),
+                new ProjectionPosition(region.Maximum.X, region.Maximum.Y, region.Maximum.Z))).ToArray(),
             Warnings = schematic.Warnings,
             BlockEntities = new ProjectionBlockEntityStore(blockEntities)
         };
@@ -168,7 +173,8 @@ internal static class ProjectionReader
         var offset = ReadVector(schematic.GetIntArray("Offset"));
         if (schematic.ContainsKey("Offset") && schematic.GetIntArray("Offset") is not { Length: 3 })
             throw new ProjectionFormatException("Sponge Offset 必须是三个整数。");
-        _ = checked(offset.X + width - 1); _ = checked(offset.Y + height - 1); _ = checked(offset.Z + length - 1);
+        var coverageMaximum = new ProjectionPosition(
+            checked(offset.X + width - 1), checked(offset.Y + height - 1), checked(offset.Z + length - 1));
         var blockData = blockOwner.GetByteArray(isV3 ? "Data" : "BlockData")
             ?? throw new ProjectionFormatException("Sponge .schem 缺少 BlockData。");
         var paletteTag = blockOwner.GetCompound("Palette")
@@ -242,6 +248,7 @@ internal static class ProjectionReader
             Max = max,
             Blocks = blocks,
             Palette = palette,
+            CoveredRegions = [new(offset, coverageMaximum)],
             Regions =
             [
                 new ProjectionRegionInfo(
@@ -349,7 +356,7 @@ internal static class ProjectionReader
         CancellationToken cancellationToken)
     {
         if (compressed.Length < 2)
-            throw new ProjectionFormatException("Sponge .schem 文件为空。");
+            throw new ProjectionFormatException("投影 NBT 文件为空。");
 
         compressed.Position = 0;
         Stream input = compressed;

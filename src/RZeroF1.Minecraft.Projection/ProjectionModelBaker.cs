@@ -15,6 +15,9 @@ internal struct ProjectionMeshVertex
 
 internal sealed class ProjectionMaterialBatch
 {
+    internal ProjectionBatchMotion? Motion { get; init; }
+    internal bool IsDynamic => Motion is not null;
+    internal string? SecondaryTextureId { get; init; }
     public required string TextureId { get; init; }
     public required int Mode { get; init; }
     public required int ChunkX { get; init; }
@@ -28,6 +31,8 @@ internal sealed class ProjectionBakedScene
 {
     public required IReadOnlyList<ProjectionMaterialBatch> Batches { get; init; }
     public required IReadOnlyDictionary<string, byte[]?> TexturePng { get; init; }
+    internal IReadOnlyDictionary<string, ProjectionTextureAnimation> MaterialAnimations { get; init; } =
+        new Dictionary<string, ProjectionTextureAnimation>();
     public required IReadOnlyDictionary<string, string> MaterialTextureIds { get; init; }
     public required IReadOnlyList<string> Warnings { get; init; }
     public required ProjectionPosition Min { get; init; }
@@ -42,6 +47,7 @@ internal sealed class ProjectionBakedScene
             batch.Vertices.LongLength * 36L +
             batch.Indices.LongLength * sizeof(uint)) +
         TexturePng.Values.Sum(static texture => texture?.LongLength ?? 0) +
+        MaterialAnimations.Values.Sum(static animation => animation.EstimatedCpuBytes) +
         RenderPlans.Sum(plan => plan.EstimatedCpuBytes);
 }
 
@@ -53,6 +59,7 @@ internal sealed partial class ProjectionModelBaker
     private readonly Dictionary<string, JsonElement> _blockstates = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Texture, int Mode, int X, int Y, int Z, int Face), BatchBuilder> _batches = new();
     private readonly Dictionary<string, byte[]?> _textures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ProjectionTextureAnimation> _materialAnimations = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _materialTextureIds = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _warnings = [];
     private readonly HashSet<ProjectionPosition> _opaqueFullCubes = [];
@@ -88,26 +95,24 @@ internal sealed partial class ProjectionModelBaker
         _blockstateFailures.Clear();
         _batches.Clear();
         _textures.Clear();
+        _materialAnimations.Clear();
         _materialTextureIds.Clear();
         _warnings.Clear();
         _opaqueFullCubes.Clear();
         _specialModels.Clear();
 
-        var center = new Vector3(
-            (document.Min.X + document.Max.X + 1) / 2f,
-            (document.Min.Y + document.Max.Y + 1) / 2f,
-            (document.Min.Z + document.Max.Z + 1) / 2f);
         var blockMap = document.Blocks.ToDictionary(static block => block.Position);
-        PrepareBlocks(document, cancellationToken);
+        PrepareBlocks(document, blockMap, cancellationToken);
 
         for (var index = 0; index < document.Blocks.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var block = document.Blocks[index];
             var state = document.Palette[block.StateIndex];
-            AddBlock(document, block, state, center, blockMap);
+            var origin = document.ScenePosition(block.Position);
+            AddBlock(document, block, state, origin, blockMap);
             if (_specialModels.TryGetValue(block.Position, out var special))
-                AddSpecial(block, special, center, cancellationToken, state.Key);
+                AddSpecial(block, special, origin, cancellationToken, state.Key);
             if ((index & 0x3ff) == 0)
                 progress?.Report(new ProjectionLoadProgress(
                     "mesh",
@@ -126,6 +131,7 @@ internal sealed partial class ProjectionModelBaker
                 .Where(static batch => batch.Indices.Length > 0)
                 .ToArray(),
             TexturePng = new Dictionary<string, byte[]?>(_textures, StringComparer.OrdinalIgnoreCase),
+            MaterialAnimations = new Dictionary<string, ProjectionTextureAnimation>(_materialAnimations, StringComparer.OrdinalIgnoreCase),
             MaterialTextureIds = new Dictionary<string, string>(_materialTextureIds, StringComparer.OrdinalIgnoreCase),
             Warnings = _warnings.Concat(_resources.Warnings).Distinct(StringComparer.Ordinal).Take(500).ToArray(),
             Min = document.Min,
@@ -154,14 +160,11 @@ internal sealed partial class ProjectionModelBaker
         _blockstateFailures.Clear();
         _batches.Clear();
         _textures.Clear();
+        _materialAnimations.Clear();
         _materialTextureIds.Clear();
         _warnings.Clear();
-        var center = new Vector3(
-            (document.Min.X + document.Max.X + 1) / 2f,
-            (document.Min.Y + document.Max.Y + 1) / 2f,
-            (document.Min.Z + document.Max.Z + 1) / 2f);
         var blockMap = index.BlockMap;
-        PrepareBlocks(document, cancellationToken);
+        PrepareBlocks(document, blockMap, cancellationToken);
 
         var lowerDirection = BoundaryDirection(axis, lower: true);
         var upperDirection = BoundaryDirection(axis, lower: false);
@@ -169,12 +172,11 @@ internal sealed partial class ProjectionModelBaker
             document,
             index,
             blockMap,
-            center,
             axis,
             minimum,
             lowerDirection,
             cancellationToken);
-        AddBoundary(document, index, blockMap, center, axis, maximum, upperDirection, cancellationToken);
+        AddBoundary(document, index, blockMap, axis, maximum, upperDirection, cancellationToken);
 
         cancellationToken.ThrowIfCancellationRequested();
         if (_resources.Generation != _profile.ResourceGeneration)
@@ -186,6 +188,7 @@ internal sealed partial class ProjectionModelBaker
                 .Where(static batch => batch.Indices.Length > 0)
                 .ToArray(),
             TexturePng = new Dictionary<string, byte[]?>(_textures, StringComparer.OrdinalIgnoreCase),
+            MaterialAnimations = new Dictionary<string, ProjectionTextureAnimation>(_materialAnimations, StringComparer.OrdinalIgnoreCase),
             MaterialTextureIds = new Dictionary<string, string>(_materialTextureIds, StringComparer.OrdinalIgnoreCase),
             Warnings = _warnings.Concat(_resources.Warnings).Distinct(StringComparer.Ordinal).Take(500).ToArray(),
             Min = document.Min,
@@ -200,33 +203,33 @@ internal sealed partial class ProjectionModelBaker
         ProjectionDocument document,
         ProjectionSliceIndex index,
         IReadOnlyDictionary<ProjectionPosition, ProjectionBlock> blockMap,
-        Vector3 center,
         int axis,
         int coordinate,
         ProjectionFaceDirection direction,
         CancellationToken cancellationToken)
     {
+        var world = CreateWorldView(document, blockMap);
         foreach (var block in index.BlocksAt(axis, coordinate))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var neighbor = Neighbor(block.Position, direction);
             var state = document.Palette[block.StateIndex];
+            AddPistonSliceBoundary(document, block, state, world, direction, cancellationToken);
             if (!blockMap.TryGetValue(neighbor, out var next))
             {
                 continue;
             }
             if (!_opaqueFullCubes.Contains(neighbor) &&
+                !IsLegacySharedTransparentFace(document, state, neighbor, next) &&
                 !(state.Name is "minecraft:water" or "minecraft:lava" && document.Palette[next.StateIndex].Name == state.Name)) continue;
 
             AddBlock(
                 document,
                 block,
                 document.Palette[block.StateIndex],
-                center,
+                document.ScenePosition(block.Position),
                 blockMap,
                 direction);
-            // Special faces are never neighbor-culled, so the main scene already
-            // contains them. Native world clipping handles their actual AABB.
         }
     }
 
@@ -234,7 +237,7 @@ internal sealed partial class ProjectionModelBaker
         ProjectionDocument document,
         ProjectionBlock block,
         ProjectionState state,
-        Vector3 center,
+        Vector3 origin,
         IReadOnlyDictionary<ProjectionPosition, ProjectionBlock> blockMap,
         ProjectionFaceDirection? onlyDirection = null)
     {
@@ -242,7 +245,7 @@ internal sealed partial class ProjectionModelBaker
         var blockName = state.Name;
         if (blockName is "minecraft:water" or "minecraft:lava")
         {
-            AddFluid(document, block, state, center, blockMap, onlyDirection);
+            AddFluid(document, block, state, origin, blockMap, onlyDirection);
             return;
         }
         foreach (var (placement, model) in _resolved[block.Position])
@@ -259,10 +262,11 @@ internal sealed partial class ProjectionModelBaker
                     ProjectionFaceDirection? worldCull = ProjectionModelGeometry.TryParseFaceDirection(face.CullFace ?? "", out var cull)
                         ? RotateDirection(cull, stateRotation) : null;
                     if (onlyDirection is not null && worldCull != onlyDirection) continue;
-                    if (onlyDirection is null && worldCull is { } world && IsInternalFace(block.Position, world, blockMap)) continue;
+                    if (onlyDirection is null && worldCull is { } world &&
+                        IsInternalFace(document, state, block.Position, world, blockMap)) continue;
 
                     var positions = ProjectionModelGeometry.FaceVertexIndices[direction]
-                        .Select(index => corners[index] + new Vector3(block.Position.X, block.Position.Y, block.Position.Z) - center)
+                        .Select(index => corners[index] + origin)
                         .ToArray();
                     var cross = Vector3.Cross(positions[1] - positions[0], positions[2] - positions[0]);
                     if (!float.IsFinite(cross.LengthSquared()) || cross.LengthSquared() < 1e-12f)
@@ -301,7 +305,7 @@ internal sealed partial class ProjectionModelBaker
     private void AddSpecial(
         ProjectionBlock block,
         ProjectionSpecialModelResult special,
-        Vector3 center,
+        Vector3 origin,
         CancellationToken cancellationToken,
         string stateKey)
     {
@@ -311,10 +315,13 @@ internal sealed partial class ProjectionModelBaker
             cancellationToken.ThrowIfCancellationRequested();
             var vertices = primitive.Vertices.Select(vertex =>
             {
-                vertex.Position += new Vector3(block.Position.X, block.Position.Y, block.Position.Z) - center;
+                vertex.Position += origin;
                 return vertex;
             }).ToArray();
-            AddSpecialPrimitive(block.Position, stateKey, primitive.Material, vertices, primitive.Indices);
+            var motion = primitive.Motion is { } evaluate
+                ? new ProjectionBatchMotion(block.Position, origin, evaluate)
+                : null;
+            AddSpecialPrimitive(block.Position, stateKey, primitive.Material, vertices, primitive.Indices, motion);
         }
     }
 
@@ -323,22 +330,37 @@ internal sealed partial class ProjectionModelBaker
         string stateKey,
         ProjectionMaterialRequest material,
         ProjectionMeshVertex[] vertices,
-        uint[] indices)
+        uint[] indices,
+        ProjectionBatchMotion? motion)
     {
-        EnsureTexture(material.TextureId);
+        var portal = material.WorldEffect is ProjectionWorldEffectMaterial.EndPortal or ProjectionWorldEffectMaterial.EndGateway;
+        var textureId = portal ? ProjectionWorldEffects.PortalSkyTexture : material.TextureId;
+        EnsureTexture(textureId);
+        if (portal) EnsureTexture(material.TextureId);
         _materialTextureIds.TryAdd(stateKey, material.TextureId);
-        var mode = material.Role switch
+        var mode = material.WorldEffect switch
         {
-            ProjectionMaterialRole.Cutout => material.PreserveOrder ? 3 : 1,
-            ProjectionMaterialRole.Blend => 2,
-            ProjectionMaterialRole.Additive => 4,
-            _ => 0
+            ProjectionWorldEffectMaterial.EndPortal => 5,
+            ProjectionWorldEffectMaterial.EndGateway => 6,
+            ProjectionWorldEffectMaterial.BeamCore => 7,
+            ProjectionWorldEffectMaterial.BeamGlow => 8,
+            _ => material.Role switch
+            {
+                ProjectionMaterialRole.Cutout => material.PreserveOrder ? 3 : 1,
+                ProjectionMaterialRole.Blend => 2,
+                ProjectionMaterialRole.Additive => 4,
+                _ => 0
+            }
         };
         var chunk = (FloorDiv(blockPosition.X, 16), FloorDiv(blockPosition.Y, 16), FloorDiv(blockPosition.Z, 16));
-        var key = (material.TextureId, mode, chunk.Item1, chunk.Item2, chunk.Item3, mode == 2 || material.PreserveOrder ? ++_blendFace : 0);
+        var key = (material.TextureId, mode, chunk.Item1, chunk.Item2, chunk.Item3,
+            motion is not null || mode is 2 or 8 || material.PreserveOrder ? ++_blendFace : 0);
         if (!_batches.TryGetValue(key, out var batch))
         {
-            batch = new BatchBuilder(material.TextureId, mode, chunk.Item1, chunk.Item2, chunk.Item3);
+            batch = new BatchBuilder(textureId, mode, chunk.Item1, chunk.Item2, chunk.Item3)
+            {
+                Motion = motion, SecondaryTextureId = portal ? material.TextureId : null
+            };
             _batches[key] = batch;
         }
         var first = (uint)batch.Vertices.Count;
@@ -346,7 +368,7 @@ internal sealed partial class ProjectionModelBaker
         batch.Indices.AddRange(indices.Select(index => index + first));
     }
 
-    private void AddFluid(ProjectionDocument document, ProjectionBlock block, ProjectionState state, Vector3 center,
+    private void AddFluid(ProjectionDocument document, ProjectionBlock block, ProjectionState state, Vector3 origin,
         IReadOnlyDictionary<ProjectionPosition, ProjectionBlock> blockMap, ProjectionFaceDirection? onlyDirection)
     {
         var kind = state.Name;
@@ -387,7 +409,7 @@ internal sealed partial class ProjectionModelBaker
             var suppressed = Same(neighbor) || _opaqueFullCubes.Contains(neighbor);
             if (onlyDirection is not null ? direction != onlyDirection || !suppressed : suppressed) continue;
             var positions = ProjectionModelGeometry.FaceVertexIndices[direction]
-                .Select(i => corners[i] + new Vector3(block.Position.X, block.Position.Y, block.Position.Z) - center).ToArray();
+                .Select(i => corners[i] + origin).ToArray();
             var cross = Vector3.Cross(positions[1] - positions[0], positions[2] - positions[0]);
             if (cross.LengthSquared() < 1e-12f) continue;
             var texture = kind + (direction is ProjectionFaceDirection.Up or ProjectionFaceDirection.Down ? "_still" : "_flow");
@@ -488,17 +510,31 @@ internal sealed partial class ProjectionModelBaker
     {
         if (_textures.ContainsKey(textureId))
             return;
-        _textures[textureId] = _resources.LoadTexture(textureId).Png;
+        var image = _resources.LoadTexture(textureId);
+        _textures[textureId] = image.Png;
+        if (_renderOptions.EnableAnimation)
+        {
+            if (image.Animation is { } animation)
+            {
+                var profiled = animation.ForClient(_profile.Client);
+                _materialAnimations[textureId] = profiled;
+                if (profiled.Interpolation == ProjectionTextureInterpolation.Unknown)
+                    AddWarning($"TextureInterpolationProfileUnknown: {_profile.Client.RequestedVersion}: {textureId}");
+            }
+            if (image.AnimationLimit is { } limit) AddWarning($"{limit}: {textureId}");
+        }
     }
 
     private int RenderMode(string blockName, string textureId)
     {
+        if (_legacyAdapter is not null && LegacyAdapter.TryMaterialMode(textureId, out var legacyMode))
+            return legacyMode;
         if (textureId == "__missing__")
             return 0;
         if (_resources.ForceTranslucent.Contains(textureId) ||
             blockName.Contains("glass", StringComparison.OrdinalIgnoreCase) ||
             blockName.Contains("ice", StringComparison.OrdinalIgnoreCase) ||
-            blockName == "minecraft:water")
+            blockName is "minecraft:water" or "minecraft:nether_portal")
             return 2;
         if (blockName.Contains("leaves", StringComparison.OrdinalIgnoreCase) ||
             blockName.Contains("flower", StringComparison.OrdinalIgnoreCase) ||
@@ -515,21 +551,14 @@ internal sealed partial class ProjectionModelBaker
         return 0;
     }
 
-    private bool IsInternalFace(
+    private bool IsInternalFace(ProjectionDocument document, ProjectionState state,
         ProjectionPosition position,
         ProjectionFaceDirection direction,
         IReadOnlyDictionary<ProjectionPosition, ProjectionBlock> blockMap)
     {
-        var neighbor = direction switch
-        {
-            ProjectionFaceDirection.North => position with { Z = position.Z - 1 },
-            ProjectionFaceDirection.South => position with { Z = position.Z + 1 },
-            ProjectionFaceDirection.East => position with { X = position.X + 1 },
-            ProjectionFaceDirection.West => position with { X = position.X - 1 },
-            ProjectionFaceDirection.Up => position with { Y = position.Y + 1 },
-            _ => position with { Y = position.Y - 1 }
-        };
-        return _opaqueFullCubes.Contains(neighbor) && blockMap.ContainsKey(neighbor);
+        var neighbor = Neighbor(position, direction);
+        return blockMap.TryGetValue(neighbor, out var next) &&
+            (_opaqueFullCubes.Contains(neighbor) || IsLegacySharedTransparentFace(document, state, neighbor, next));
     }
 
     private static ProjectionPosition Neighbor(
@@ -715,6 +744,8 @@ internal sealed partial class ProjectionModelBaker
         public int ChunkZ { get; } = chunkZ;
         public List<ProjectionMeshVertex> Vertices { get; } = [];
         public List<uint> Indices { get; } = [];
+        internal ProjectionBatchMotion? Motion { get; init; }
+        internal string? SecondaryTextureId { get; init; }
 
         public ProjectionMaterialBatch ToResult() => new()
         {
@@ -724,7 +755,9 @@ internal sealed partial class ProjectionModelBaker
             ChunkY = ChunkY,
             ChunkZ = ChunkZ,
             Vertices = Vertices.ToArray(),
-            Indices = Indices.ToArray()
+            Indices = Indices.ToArray(),
+            Motion = Motion,
+            SecondaryTextureId = SecondaryTextureId
         };
     }
 }

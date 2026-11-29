@@ -127,7 +127,9 @@ internal static class LitematicReader
             }
 
             foreach (var orphan in blockEntities.Keys) Warn($"OrphanBlockEntity: {regionName} @ {orphan}");
-            regions.Add(new SchematicRegion(regionName, position, signedSize, palette, volume));
+            regions.Add(new SchematicRegion(regionName, position, signedSize, palette, volume,
+                new(minimumX, minimumY, minimumZ),
+                new(checked(minimumX + (sizeX - 1)), checked(minimumY + (sizeY - 1)), checked(minimumZ + (sizeZ - 1)))));
         }
 
         var blocks = blocksByPosition.Values
@@ -135,22 +137,14 @@ internal static class LitematicReader
             .ThenBy(static block => block.Position.Z)
             .ThenBy(static block => block.Position.X)
             .ToArray();
-        var regionCorners = regions.SelectMany(static region =>
-        {
-            var end = new SchematicPosition(
-                checked(region.Position.X + (checked((int)Math.Abs((long)region.Size.X)) - 1) * Math.Sign(region.Size.X)),
-                checked(region.Position.Y + (checked((int)Math.Abs((long)region.Size.Y)) - 1) * Math.Sign(region.Size.Y)),
-                checked(region.Position.Z + (checked((int)Math.Abs((long)region.Size.Z)) - 1) * Math.Sign(region.Size.Z)));
-            return new[] { region.Position, end };
-        }).ToArray();
         var min = new SchematicPosition(
-            regionCorners.Min(static position => position.X),
-            regionCorners.Min(static position => position.Y),
-            regionCorners.Min(static position => position.Z));
+            regions.Min(static region => region.Minimum.X),
+            regions.Min(static region => region.Minimum.Y),
+            regions.Min(static region => region.Minimum.Z));
         var max = new SchematicPosition(
-            regionCorners.Max(static position => position.X),
-            regionCorners.Max(static position => position.Y),
-            regionCorners.Max(static position => position.Z));
+            regions.Max(static region => region.Maximum.X),
+            regions.Max(static region => region.Maximum.Y),
+            regions.Max(static region => region.Maximum.Z));
 
         return new LitematicSchematic
         {

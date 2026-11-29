@@ -6,7 +6,10 @@ internal enum ProjectionMaterialRole { Opaque, Cutout, Blend, Additive }
 
 internal readonly record struct ProjectionMaterialRequest(
     string TextureId, ProjectionMaterialRole Role, int LogicalWidth, int LogicalHeight,
-    string Evidence, float SpriteU0 = 0, float SpriteV0 = 0, float SpriteU1 = 1, float SpriteV1 = 1, bool PreserveOrder = false);
+    string Evidence, float SpriteU0 = 0, float SpriteV0 = 0, float SpriteU1 = 1, float SpriteV1 = 1, bool PreserveOrder = false)
+{
+    internal ProjectionWorldEffectMaterial? WorldEffect { get; init; }
+}
 
 internal readonly record struct ProjectionPose(
     Vector3 Pivot, Vector3 RotationRadians, Vector3 Translation, Vector3 Scale, bool MirrorX, bool MirrorY, bool MirrorZ)
@@ -66,7 +69,10 @@ internal sealed record ProjectionQuad(
 
 internal sealed record ProjectionSpecialPrimitive(
     ProjectionMaterialRequest Material, ProjectionMeshVertex[] Vertices, uint[] Indices,
-    ProjectionContributionBounds Bounds);
+    ProjectionContributionBounds Bounds)
+{
+    internal ProjectionPrimitiveMotion? Motion { get; init; }
+}
 
 internal sealed class ProjectionSpecialMeshBuilder(Matrix4x4 transform)
 {

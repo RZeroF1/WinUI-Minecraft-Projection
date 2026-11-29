@@ -34,7 +34,7 @@ public enum ProjectionMovementInput
     Precise = 128
 }
 
-public sealed class ProjectionSession : IDisposable
+public sealed partial class ProjectionSession : IDisposable
 {
     private readonly ProjectionRenderOptions _renderOptions = new();
 
@@ -60,6 +60,8 @@ public sealed class ProjectionSession : IDisposable
     private int _cachedSliceMinimum;
     private int _cachedSliceMaximum;
     private long _lastFrameTimestamp;
+    private (int Axis, float Min, float Max) _clip = (-1, 0, 0);
+    private ProjectionBakedScene? _activeBoundary;
 
     public ProjectionDocument? Document { get; private set; }
     internal ProjectionBakedScene? Scene { get; private set; }
@@ -85,7 +87,17 @@ public sealed class ProjectionSession : IDisposable
     public void AttachRenderer(nint swapChainPanel, uint width, uint height)
     {
         ThrowIfDisposed();
+        if (_renderer.IsCreated) return;
         _renderer.Attach(swapChainPanel, width, height);
+        try
+        {
+            if (Scene is not null) RestoreScene();
+        }
+        catch
+        {
+            _renderer.Detach();
+            throw;
+        }
     }
 
     public void ResizeRenderer(uint width, uint height) => _renderer.Resize(width, height);
@@ -98,14 +110,28 @@ public sealed class ProjectionSession : IDisposable
     /// </summary>
     public void AttachSurfaceRenderer(nint surfaceImageSource, uint width, uint height)
     {
-        ThrowIfDisposed();
-        _renderer.Attach(surfaceImageSource, width, height);
+        AttachRenderer(surfaceImageSource, width, height);
     }
 
     public void DetachRenderer() => _renderer.Detach();
 
-    public async Task<byte[]> CapturePngAsync(CancellationToken cancellationToken = default) =>
-        await _renderer.CapturePngAsync(cancellationToken);
+    public Task<byte[]> CapturePngAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_renderer.IsCreated) RefreshAnimation(Stopwatch.GetTimestamp());
+        return _renderer.CapturePngAsync(cancellationToken);
+    }
+
+    private void RestoreScene()
+    {
+        _renderer.UploadAsync(Scene!).GetAwaiter().GetResult();
+        if (_activeBoundary is not null)
+            _renderer.UploadSliceAsync(_activeBoundary).GetAwaiter().GetResult();
+        _renderer.SetClip(_clip.Axis, _clip.Min, _clip.Max);
+        UpdateCamera();
+        _player?.Apply(_renderer, AnimationTime, ViewDirection(), _animationInputs, default, force: true, sceneEye: Camera.SceneEye);
+    }
 
     public async Task LoadAsync(
         string projectionPath,
@@ -143,18 +169,25 @@ public sealed class ProjectionSession : IDisposable
                 await _renderer.UploadAsync(scene, cancellationToken);
                 _renderer.SetClip(-1, 0, 0);
             }
+            Camera.Initialize(document);
+            var player = CreatePlayer(scene, cancellationToken);
             _resources = resources;
             resources = null!;
             SelectedClient = ToClientResourceInfo(client);
             Document = document;
             SliceIndex = index;
             Scene = scene;
+            _player = player;
             FullMaterialGroups = index.GroupMaterials();
             SliceMaterialGroups = [];
             MaterialIcons = BuildMaterialIcons(scene);
-            Camera.Initialize(document);
             UpdateCamera();
             progress?.Report(new ProjectionLoadProgress("complete", document.Blocks.Count, document.Blocks.Count, "投影与网格载入完成"));
+        }
+        catch
+        {
+            Clear();
+            throw;
         }
         finally
         {
@@ -183,6 +216,7 @@ public sealed class ProjectionSession : IDisposable
         var document = Document ?? throw new InvalidOperationException("No projection is loaded.");
         var current = _resources ?? throw new InvalidOperationException("Minecraft resources are not loaded.");
         var replacement = new ProjectionResourceSet(current.ClientJarPath);
+        var replacingGpu = false;
         try
         {
             replacement.AddResourcePack(path);
@@ -190,27 +224,34 @@ public sealed class ProjectionSession : IDisposable
                 () => new ProjectionModelBaker(replacement, _renderOptions).Build(document, progress, cancellationToken),
                 cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            var index = await Task.Run(() => new ProjectionSliceIndex(document), cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
+            var icons = BuildMaterialIcons(scene);
             if (_renderer.IsCreated)
             {
-                _renderer.Clear();
-                _renderer.ReleaseDecodedTextureCache();
+                replacingGpu = true;
                 await _renderer.UploadAsync(scene, cancellationToken);
-                await _renderer.UploadSliceAsync(CreateEmptyScene(), cancellationToken);
                 _renderer.SetClip(-1, 0, 0);
             }
-            _renderer.ReleaseDecodedTextureCache();
+            var player = CreatePlayer(scene, cancellationToken);
             _resources = replacement;
             replacement = null!;
             _sliceCache.Clear();
             CachedSliceBytes = 0;
             Scene = scene;
+            _player = player;
             SliceMaterialGroups = [];
-            MaterialIcons = BuildMaterialIcons(scene);
-            SliceIndex = index;
-            FullMaterialGroups = index.GroupMaterials();
+            MaterialIcons = icons;
             _cachedSliceAxis = -1;
+            _clip = (-1, 0, 0);
+            _activeBoundary = null;
+        }
+        catch
+        {
+            if (replacingGpu)
+            {
+                try { RestoreScene(); }
+                catch { _renderer.Detach(); }
+            }
+            throw;
         }
         finally
         {
@@ -265,6 +306,7 @@ public sealed class ProjectionSession : IDisposable
         ThrowIfDisposed();
         if (Document is null || Scene is null || _resources is null)
             return;
+        cancellationToken.ThrowIfCancellationRequested();
         if (axis < 0)
         {
             if (_renderer.IsCreated)
@@ -272,23 +314,21 @@ public sealed class ProjectionSession : IDisposable
                 _renderer.ClearSlice();
                 _renderer.SetClip(-1, 0, 0);
             }
+            _clip = (-1, 0, 0);
+            _activeBoundary = null;
             return;
         }
         if (axis > 2)
             throw new ArgumentOutOfRangeException(nameof(axis));
 
-        var center = axis switch
-        {
-            0 => (Document.Min.X + Document.Max.X + 1) / 2f,
-            1 => (Document.Min.Y + Document.Max.Y + 1) / 2f,
-            _ => (Document.Min.Z + Document.Max.Z + 1) / 2f
-        };
-        if (_renderer.IsCreated)
-        {
-            _renderer.SetClip(axis, minimum - center, maximum + 1 - center);
-        }
+        var center = Document.CenterOnAxis(axis);
+        var nextClip = (Axis: axis, Min: (float)(minimum - center), Max: (float)(maximum + 1d - center));
         if (!rebuildBoundary)
+        {
+            _renderer.SetClip(nextClip.Axis, nextClip.Min, nextClip.Max);
+            _clip = nextClip;
             return;
+        }
 
         var key = new SliceBoundaryKey(axis, minimum, maximum);
         if (!_sliceCache.TryGetValue(key, out var boundary))
@@ -315,7 +355,26 @@ public sealed class ProjectionSession : IDisposable
             }
         }
         if (_renderer.IsCreated)
-            await _renderer.UploadSliceAsync(boundary, cancellationToken);
+        {
+            try
+            {
+                await _renderer.UploadSliceAsync(boundary, cancellationToken);
+                _renderer.SetClip(nextClip.Axis, nextClip.Min, nextClip.Max);
+            }
+            catch
+            {
+                try
+                {
+                    if (_activeBoundary is null) _renderer.ClearSlice();
+                    else await _renderer.UploadSliceAsync(_activeBoundary);
+                    _renderer.SetClip(_clip.Axis, _clip.Min, _clip.Max);
+                }
+                catch { _renderer.Detach(); }
+                throw;
+            }
+        }
+        _activeBoundary = boundary;
+        _clip = nextClip;
     }
 
     public ProjectionMemorySnapshot CaptureDiagnostics()
@@ -327,10 +386,11 @@ public sealed class ProjectionSession : IDisposable
             process.WorkingSet64,
             GC.GetTotalMemory(false),
             Document?.EstimatedCpuBytes ?? 0,
-            Scene?.EstimatedCpuBytes ?? 0,
+            (Scene?.EstimatedCpuBytes ?? 0) + (_player?.EstimatedCpuBytes ?? 0),
             GpuBytesEstimate,
             _resources?.CachedBytes ?? 0,
-            CachedSliceBytes);
+            CachedSliceBytes + (_activeBoundary is not null && !_sliceCache.ContainsValue(_activeBoundary)
+                ? _activeBoundary.EstimatedCpuBytes : 0));
     }
 
     public void Clear()
@@ -342,7 +402,7 @@ public sealed class ProjectionSession : IDisposable
         ClearOwnedScene();
     }
 
-    public void UpdateCamera() => _renderer.SetCamera(Camera.Eye, Camera.Target);
+    public void UpdateCamera() => _renderer.SetCamera(Camera.SceneEye, Camera.SceneTarget);
 
     public void RotateCamera(float deltaX, float deltaY)
     {
@@ -413,6 +473,7 @@ public sealed class ProjectionSession : IDisposable
         }
         if (rendererBusy)
             return false;
+        RefreshAnimation(now);
         _renderer.Draw();
         return true;
     }
@@ -440,6 +501,14 @@ public sealed class ProjectionSession : IDisposable
         CachedSliceBytes = 0;
         _cachedSliceAxis = -1;
         _lastFrameTimestamp = 0;
+        _activeBoundary = null;
+        _clip = (-1, 0, 0);
+        _player = null;
+        _animationInputs = null;
+        _animationTimestamp = 0;
+        _animationAnchor = 0;
+        AnimationTime = 0;
+        _sampledDirection = default;
     }
 
     private static IReadOnlyDictionary<string, byte[]> BuildMaterialIcons(ProjectionBakedScene scene)
@@ -452,16 +521,6 @@ public sealed class ProjectionSession : IDisposable
         }
         return icons;
     }
-
-    private static ProjectionBakedScene CreateEmptyScene() => new()
-    {
-        Batches = [],
-        TexturePng = new Dictionary<string, byte[]?>(),
-        MaterialTextureIds = new Dictionary<string, string>(),
-        Warnings = [],
-        Min = default,
-        Max = default
-    };
 
     private static ProjectionClientResource? ChooseClient(
         IReadOnlyList<ProjectionClientResource> clients,

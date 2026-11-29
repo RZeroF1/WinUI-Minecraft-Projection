@@ -90,13 +90,14 @@ internal static class ProjectionVisualStateAdapter
         var sides = Missing<IReadOnlyList<string>>();
         var sideDetails = Missing<IReadOnlyList<ProjectionPotSideVisual>>();
         var bed = Missing<string>();
+        if (payload is not null && profile.Banner != ProjectionBannerDataSchema.Unknown &&
+            state.Name.Contains("banner", StringComparison.Ordinal))
+            patterns = ReadPatterns(payload, profile, state.Name, cancellationToken);
         if (payload is not null && profile.Schema != ProjectionVisualDataSchema.Unknown)
         {
             // Each field adapts independently: an invalid unrelated field cannot turn
             // known contents into empty, or poison ordinary block geometry.
             sign = ReadSign(payload, profile.Sign, cancellationToken);
-            if (state.Name.Contains("banner", StringComparison.Ordinal))
-                patterns = ReadPatterns(payload, profile, state.Name, cancellationToken);
             var modern = profile.Head is ProjectionHeadDataSchema.ResolvableProfile or ProjectionHeadDataSchema.ProfileWithSkinPatch;
             appearance = ProjectionAppearanceAdapter.ReadHead(payload, modern, cancellationToken);
             if (!modern && profile.Head == ProjectionHeadDataSchema.SkullOwner && payload.ContainsKey("Owner"))
@@ -392,7 +393,9 @@ internal static class ProjectionVisualStateAdapter
     {
         var modern = profile.Banner == ProjectionBannerDataSchema.RegistryLayers;
         var key = modern ? "patterns" : "Patterns";
-        if (!payload.TryGetValue(key, out var raw)) return ProjectionVisualField<ProjectionBannerVisual>.Unknown("MissingBannerPatterns");
+        if (!payload.TryGetValue(key, out var raw))
+            return profile.DataVersion == 4554 ? BannerVisual(stateName, profile.DataVersion, []) :
+                ProjectionVisualField<ProjectionBannerVisual>.Unknown("MissingBannerPatterns");
         if (raw is not NbtList list) return ProjectionVisualField<ProjectionBannerVisual>.Invalid("InvalidBannerPatterns");
         var result = new List<ProjectionPatternVisual>();
         foreach (var value in list)
@@ -418,9 +421,19 @@ internal static class ProjectionVisualStateAdapter
                 return ProjectionVisualField<ProjectionBannerVisual>.Invalid("InvalidBannerPattern");
             result.Add(new(pattern, color));
         }
-        var baseColor = stateName.Split(':', 2)[1].Split('_', 2)[0];
+        return BannerVisual(stateName, profile.DataVersion, result.AsReadOnly());
+    }
+
+    private static ProjectionVisualField<ProjectionBannerVisual> BannerVisual(string stateName, int? dataVersion,
+        IReadOnlyList<ProjectionPatternVisual> layers)
+    {
+        var blockId = stateName.Split(':', 2)[1];
+        var suffix = blockId.EndsWith("_wall_banner", StringComparison.Ordinal) ? "_wall_banner" : "_banner";
+        var baseColor = dataVersion == 4554
+            ? blockId.EndsWith(suffix, StringComparison.Ordinal) ? blockId[..^suffix.Length] : ""
+            : blockId.Split('_', 2)[0];
         return Dyes.Contains(baseColor)
-            ? ProjectionVisualField<ProjectionBannerVisual>.Known(new(baseColor, result.AsReadOnly()))
+            ? ProjectionVisualField<ProjectionBannerVisual>.Known(new(baseColor, layers))
             : ProjectionVisualField<ProjectionBannerVisual>.Invalid("InvalidBannerBaseColor");
     }
 

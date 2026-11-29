@@ -7,13 +7,14 @@ namespace RZeroF1.Minecraft.Projection;
 internal static class ProjectionSpecialModelProducer
 {
     internal static ProjectionSpecialModelResult TryBuild(ProjectionState state, ProjectionRenderPlanInput input,
-        ProjectionResourceSet resources, CancellationToken cancellationToken)
+        ProjectionResourceSet resources, CancellationToken cancellationToken, bool animate = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (input.Declaration.Status != ProjectionDeclarationStatus.Known)
             return ProjectionSpecialModelResult.Unsupported("UnknownSpecialModelProfile");
         var mechanism = ProjectionSpecialModelCompatibility.Select(input.Profile.Client, input.Declaration.Recipe) ??
-            ProjectionP3SpecialModelCompatibility.Select(input.Profile.Client, input.Declaration.Recipe);
+            ProjectionP3SpecialModelCompatibility.Select(input.Profile.Client, input.Declaration.Recipe) ??
+            ProjectionAnimationCompatibility.Select(input.Profile.Client, input.Declaration.Recipe);
         if (mechanism is null)
             return ProjectionSpecialModelResult.Unsupported("SpecialModelMechanismNotAudited");
         if (input.Declaration.Recipe is "ChestRenderer" or "ShulkerBoxRenderer" or "BedRenderer" or
@@ -49,16 +50,17 @@ internal static class ProjectionSpecialModelProducer
         }
         var result = input.Declaration.Recipe switch
         {
-            "ChestRenderer" => Chest(state, mechanism, resources, cancellationToken),
+            "ChestRenderer" => Chest(state, mechanism, resources, cancellationToken, animate,
+                ProjectionAnimationCompatibility.UsesSharedChestHinge(input.Profile.Client)),
             "ShulkerBoxRenderer" => Shulker(state, resources, cancellationToken),
             "BedRenderer" => Bed(state, input, mechanism, resources, cancellationToken),
-            "BellRenderer" => Bell(resources, cancellationToken),
-            "EnchantTableRenderer" => Book(state, input, mechanism, resources, cancellationToken),
-            "LecternRenderer" when state.Properties.GetValueOrDefault("has_book") == "true" => Book(state, input, mechanism, resources, cancellationToken),
+            "BellRenderer" => Bell(resources, cancellationToken, animate, mechanism.Material),
+            "EnchantTableRenderer" => Book(state, input, mechanism, resources, cancellationToken, animate),
+            "LecternRenderer" when state.Properties.GetValueOrDefault("has_book") == "true" => Book(state, input, mechanism, resources, cancellationToken, false),
             "LecternRenderer" when state.Properties.GetValueOrDefault("has_book") == "false" => EmptyBook(),
             "LecternRenderer" => DataUnknown("MissingHasBookState"),
             "DecoratedPotRenderer" => Pot(state, input, resources, cancellationToken),
-            "BannerRenderer" => Banner(state, input, resources, cancellationToken),
+            "BannerRenderer" => Banner(state, input, resources, cancellationToken, animate, mechanism),
             "SignRenderer" or "StandingSignRenderer" or "HangingSignRenderer" => Sign(state, input, resources, cancellationToken),
             "SkullBlockRenderer" => Skull(state, input, resources, cancellationToken),
             "CopperGolemStatueBlockRenderer" => Statue(state, input, mechanism, resources, cancellationToken),
@@ -73,7 +75,7 @@ internal static class ProjectionSpecialModelProducer
     }
 
     private static ProjectionSpecialModelResult Chest(ProjectionState state, ProjectionSpecialModelProfile mechanism,
-        ProjectionResourceSet resources, CancellationToken ct)
+        ProjectionResourceSet resources, CancellationToken ct, bool animate, bool sharedAnimatedHinge)
     {
         var family = state.Name switch
         {
@@ -87,12 +89,16 @@ internal static class ProjectionSpecialModelProducer
         if (type is not ("single" or "left" or "right")) return DataUnknown("InvalidChestType");
         var legacy = mechanism.Geometry == ProjectionSpecialGeometry.ChestDouble128;
         var modern = mechanism.Geometry == ProjectionSpecialGeometry.ChestSplitHiddenSeam;
+        var sharedHinge = ReferenceEquals(mechanism, ProjectionAnimationCompatibility.SharedHingeChest);
         var textureSuffix = type == "single" ? "" : legacy ? "_double" : "_" + type;
         var width = legacy && type != "single" ? 128 : 64;
         var material = Texture(resources, $"minecraft:entity/chest/{family}{textureSuffix}", width, 64, ct);
         if (material.Failure is not null) return Failure(material.Failure);
         var graph = legacy ? LegacyChest(type != "single") : (type, modern) switch
         {
+            ("left", _) when sharedHinge => ProjectionPartRecipes.ChestLeftSharedHinge,
+            ("right", _) when sharedHinge => ProjectionPartRecipes.ChestRightSharedHinge,
+            ("single", _) when sharedHinge => ProjectionPartRecipes.ChestSingleModern,
             ("left", true) => ProjectionPartRecipes.ChestLeftModern,
             ("right", true) => ProjectionPartRecipes.ChestRightModern,
             ("single", true) => ProjectionPartRecipes.ChestSingleModern,
@@ -100,16 +106,38 @@ internal static class ProjectionSpecialModelProducer
             ("right", false) => ProjectionPartRecipes.ChestRight,
             _ => ProjectionPartRecipes.ChestSingle
         };
-        var facing = state.Properties.GetValueOrDefault("facing", "north");
+        var facing = Facing(state.Properties.GetValueOrDefault("facing", "north"));
+        var local = legacy
+            ? Matrix4x4.CreateScale(1, -1, -1) * Matrix4x4.CreateTranslation(type == "left" ? -1 : 0, 1, 1)
+            : facing;
+        if (animate)
+        {
+            var parts = new List<ProjectionSpecialPrimitive>();
+            var lidPose = graph.Root.Children.Single(node => node.Name == "lid").Pose;
+            foreach (var node in graph.Root.Children)
+            {
+                var selected = graph with { Root = graph.Root with { Children = [node] } };
+                var baked = Bake(selected, material.Value, local, ct);
+                if (legacy)
+                {
+                    if (type != "single") baked = ProjectionGeometryClip.BetweenX(baked, 0, 1, ct);
+                    baked = ProjectionGeometryClip.Transform(baked, facing, ct);
+                }
+                parts.AddRange(node.Name is "lid" or "lock" ? ProjectionAnimationPoses.WithMotion(baked,
+                    ProjectionAnimationPoses.Chest(sharedAnimatedHinge ? lidPose : node.Pose,
+                        graph.Root.Pose.Matrix * (legacy ? local * facing : local))) : baked);
+            }
+            return ResultWithMotion(parts, "Shared chest body, lid and lock",
+                "Chest lid and lock use supplied previous/current raw openness");
+        }
         if (legacy)
         {
-            var root = Matrix4x4.CreateScale(1, -1, -1) * Matrix4x4.CreateTranslation(type == "left" ? -1 : 0, 1, 1);
-            var parts = Bake(graph, material.Value, root, ct);
+            var parts = Bake(graph, material.Value, local, ct);
             if (type != "single") parts = ProjectionGeometryClip.BetweenX(parts, 0, 1, ct);
-            parts = ProjectionGeometryClip.Transform(parts, Facing(facing), ct);
+            parts = ProjectionGeometryClip.Transform(parts, facing, ct);
             return Result(parts, "Double128 closed chest; source half clipping preserves continuous UV", true);
         }
-        return Result(Bake(graph, material.Value, Facing(facing), ct),
+        return Result(Bake(graph, material.Value, local, ct),
             "Split64 closed chest body/lid/lock; canonical lid progress=0", true);
     }
 
@@ -175,20 +203,28 @@ internal static class ProjectionSpecialModelProducer
             animation: false, state: ProjectionContributionState.Resolved);
     }
 
-    private static ProjectionSpecialModelResult Bell(ProjectionResourceSet resources, CancellationToken ct)
+    private static ProjectionSpecialModelResult Bell(ProjectionResourceSet resources, CancellationToken ct, bool animate,
+        ProjectionMaterialRole materialRole)
     {
-        var material = Texture(resources, "minecraft:entity/bell/bell_body", 32, 32, ct);
+        var material = Texture(resources, "minecraft:entity/bell/bell_body", 32, 32, ct, materialRole);
         if (material.Failure is not null) return Failure(material.Failure);
-        return Result(Bake(ProjectionPartRecipes.Bell, material.Value, Matrix4x4.Identity, ct),
+        var graph = ProjectionPartRecipes.Bell;
+        var parts = Bake(graph, material.Value, Matrix4x4.Identity, ct);
+        if (animate)
+            return ResultWithMotion(ProjectionAnimationPoses.WithMotion(parts,
+                ProjectionAnimationPoses.Bell(graph.Root.Children[0].Pose)), "Shared bell body and base",
+                "Bell swing uses the supplied strike tick and horizontal direction");
+        return Result(parts,
             "Audited bell_body and child bell_base; swing angles=0; JSON support independent", true);
     }
 
     private static ProjectionSpecialModelResult Book(ProjectionState state, ProjectionRenderPlanInput input,
         ProjectionSpecialModelProfile mechanism,
-        ProjectionResourceSet resources, CancellationToken ct)
+        ProjectionResourceSet resources, CancellationToken ct, bool animate)
     {
         var modern = mechanism.Resources == ProjectionSpecialResources.BookEnchantment;
-        var material = Texture(resources, modern ? "minecraft:entity/enchantment/enchanting_table_book" : "minecraft:entity/enchanting_table_book", 64, 32, ct);
+        var material = Texture(resources, modern ? "minecraft:entity/enchantment/enchanting_table_book" : "minecraft:entity/enchanting_table_book",
+            64, 32, ct, mechanism.Material);
         if (material.Failure is not null) return Failure(material.Failure);
         // Canonical state: time=0, spread input=1, pageFlip1=.1, pageFlip2=.9.
         const float spread = 1.25f;
@@ -209,8 +245,29 @@ internal static class ProjectionSpecialModelProducer
                 Matrix4x4.CreateRotationY(angle) * Matrix4x4.CreateTranslation(.5f, 1.0625f, .5f)
             : Matrix4x4.CreateRotationZ(80 * MathF.PI / 180) * Matrix4x4.CreateTranslation(.5f, .85f, .5f);
         var graph = mechanism.Geometry == ProjectionSpecialGeometry.BookPlanar ? ProjectionPartRecipes.BookPlanar : ProjectionPartRecipes.Book;
+        if (ReferenceEquals(mechanism, ProjectionAnimationCompatibility.FixedLecternBook))
+        {
+            const float lecternSpread = 1.25f * 1.2f;
+            var lecternShift = ProjectionAnimationPoses.Sin(lecternSpread);
+            foreach (var node in graph.Root.Children)
+                poses[node.Name] = ProjectionAnimationPoses.BookPart(node.Name, lecternSpread, lecternShift, .1f, .9f, node.Pose);
+        }
+        var materials = new Dictionary<string, ProjectionMaterialRequest> { ["base"] = material.Value };
+        if (animate)
+        {
+            var parts = new List<ProjectionSpecialPrimitive>();
+            foreach (var node in graph.Root.Children)
+            {
+                var selected = graph with { Root = graph.Root with { Children = [node] } };
+                var baked = ProjectionSpecialMeshBuilder.Bake(selected, ProjectionPose.Identity, ct, materials, poses, root);
+                parts.AddRange(ProjectionAnimationPoses.WithMotion(baked,
+                    ProjectionAnimationPoses.Book(node, poses.GetValueOrDefault(node.Name, node.Pose), graph.Root.Pose.Matrix * root)));
+            }
+            return ResultWithMotion(parts, "Shared seven-part BookModel",
+                "Enchantment book uses supplied age, flip, openness and yaw samples");
+        }
         return Result(ProjectionSpecialMeshBuilder.Bake(graph, ProjectionPose.Identity, ct,
-            new Dictionary<string, ProjectionMaterialRequest> { ["base"] = material.Value }, poses, root),
+            materials, poses, root),
             "Shared seven-part BookModel; canonical spread/page poses; runtime animation unavailable", true);
     }
 
@@ -298,7 +355,7 @@ internal static class ProjectionSpecialModelProducer
     }
 
     private static ProjectionSpecialModelResult Banner(ProjectionState state, ProjectionRenderPlanInput input,
-        ProjectionResourceSet resources, CancellationToken ct)
+        ProjectionResourceSet resources, CancellationToken ct, bool animate, ProjectionSpecialModelProfile mechanism)
     {
         var visual = input.Visual.Patterns;
         if (visual.Status != ProjectionVisualDataStatus.Known)
@@ -309,25 +366,46 @@ internal static class ProjectionSpecialModelProducer
             return WithContribution(Failure(image.Failure), ProjectionContributionKind.SurfacePatterns,
                 ProjectionContributionState.ResourceFailure, image.Failure);
         var wall = state.Name.EndsWith("_wall_banner", StringComparison.Ordinal);
+        var split = ReferenceEquals(mechanism, ProjectionAnimationCompatibility.SplitBanner);
         var yaw = wall ? YRotation(state.Properties.GetValueOrDefault("facing", "north")) :
             BannerRotation(state.Properties.GetValueOrDefault("rotation"));
         if (yaw is null) return DataUnknown("MissingOrInvalidBannerRotation");
         var scale = Matrix4x4.CreateScale(2f / 3f, -2f / 3f, -2f / 3f);
-        var root = wall
+        var root = split
+            ? scale * Matrix4x4.CreateRotationY(-yaw.Value) * Matrix4x4.CreateTranslation(.5f, 0, .5f)
+            : wall
             ? scale * Matrix4x4.CreateTranslation(0, -.3125f, -.4375f) *
                 Matrix4x4.CreateRotationY(-yaw.Value) * Matrix4x4.CreateTranslation(.5f, -.16666667f, .5f)
             : scale * Matrix4x4.CreateRotationY(-yaw.Value) * Matrix4x4.CreateTranslation(.5f, .5f, .5f);
-        var graph = wall ? ProjectionPartRecipes.BannerWall : ProjectionPartRecipes.BannerStanding;
+        var graph = (split, wall) switch
+        {
+            (true, true) => ProjectionPartRecipes.BannerWallSplit,
+            (true, false) => ProjectionPartRecipes.BannerStandingSplit,
+            (false, true) => ProjectionPartRecipes.BannerWall,
+            _ => ProjectionPartRecipes.BannerStanding
+        };
         var poles = TextureFirst(resources, ["minecraft:entity/banner_base", "minecraft:entity/banner/banner_base"], 64, 64, ct);
         if (poles.Failure is not null) return Failure(poles.Failure);
         var parts = ProjectionSpecialMeshBuilder.Bake(graph, ProjectionPose.Identity, ct,
-            new Dictionary<string, ProjectionMaterialRequest> { ["base"] = poles.Value }, instanceMatrix: root).ToList();
-        var bannerMaterial = new ProjectionMaterialRequest(image.TextureId, ProjectionMaterialRole.Cutout, 64, 64,
+            new Dictionary<string, ProjectionMaterialRequest> { ["base"] = poles.Value with { Role = mechanism.Material } }, instanceMatrix: root).ToList();
+        var bannerMaterial = new ProjectionMaterialRequest(image.TextureId, mechanism.Material, 64, 64,
             "Ordered banner base and pattern layers composed by source-over");
-        var surfaceGraph = wall ? ProjectionPartRecipes.BannerWallSurface : ProjectionPartRecipes.BannerStandingSurface;
-        parts.AddRange(ProjectionSpecialMeshBuilder.Bake(surfaceGraph, ProjectionPose.Identity, ct,
-            new Dictionary<string, ProjectionMaterialRequest> { ["surface"] = bannerMaterial }, instanceMatrix: root));
-        var result = Result(parts, "Static vanilla banner pole and two-sided 42x41 patterned flag", false);
+        var surfaceGraph = (split, wall) switch
+        {
+            (true, true) => ProjectionPartRecipes.BannerWallSplitSurface,
+            (true, false) => ProjectionPartRecipes.BannerStandingSplitSurface,
+            (false, true) => ProjectionPartRecipes.BannerWallSurface,
+            _ => ProjectionPartRecipes.BannerStandingSurface
+        };
+        var cloth = ProjectionSpecialMeshBuilder.Bake(surfaceGraph, ProjectionPose.Identity, ct,
+            new Dictionary<string, ProjectionMaterialRequest> { ["surface"] = bannerMaterial }, instanceMatrix: root);
+        parts.AddRange(animate ? ProjectionAnimationPoses.WithMotion(cloth,
+            ProjectionAnimationPoses.Banner(root, split ? ProjectionPartRecipes.BannerSplitPivot(wall) :
+                ProjectionPartRecipes.BannerClothPivot)) : cloth);
+        var result = animate
+            ? ResultWithMotion(parts, "Shared banner pole and patterned cloth",
+                "Cloth swing uses the supplied world coordinates and game tick origin")
+            : Result(parts, "Static vanilla banner pole and two-sided patterned flag", false);
         return WithContribution(result, ProjectionContributionKind.SurfacePatterns,
             visual.Value!.Layers.Count == 0 ? ProjectionContributionState.KnownEmpty : ProjectionContributionState.Resolved,
             $"Base={visual.Value.BaseColor}; layers={visual.Value.Layers.Count}; derived={image.TextureId}");
@@ -667,6 +745,11 @@ internal static class ProjectionSpecialModelProducer
             parts.Select(part => part.Bounds.Maximum).Aggregate(Vector3.Max)));
     }
 
+    private static ProjectionSpecialModelResult ResultWithMotion(IReadOnlyList<ProjectionSpecialPrimitive> parts,
+        string evidence, string inputEvidence) =>
+        WithContribution(Result(parts, evidence, false), ProjectionContributionKind.Animation,
+            ProjectionContributionState.StaticLimited, inputEvidence);
+
     private static ProjectionSpecialModelResult EmptyBook() => new(false, [],
         new Dictionary<ProjectionContributionKind, ProjectionSpecialExecution>
         {
@@ -681,10 +764,10 @@ internal static class ProjectionSpecialModelProducer
         { [ProjectionContributionKind.SpecialModel] = new(ProjectionContributionState.ResourceFailure, reason) }, new(Vector3.Zero, Vector3.One), reason);
 
     private static (ProjectionMaterialRequest Value, string? Failure) Texture(ProjectionResourceSet resources, string id,
-        int width, int height, CancellationToken ct)
+        int width, int height, CancellationToken ct, ProjectionMaterialRole role = ProjectionMaterialRole.Cutout)
     {
-        var sprite = resources.Sprites.Resolve(id, width, height, ProjectionMaterialRole.Cutout, ct);
-        return (new(sprite.TextureId, ProjectionMaterialRole.Cutout, width, height, sprite.Evidence,
+        var sprite = resources.Sprites.Resolve(id, width, height, role, ct);
+        return (new(sprite.TextureId, role, width, height, sprite.Evidence,
             sprite.U0, sprite.V0, sprite.U1, sprite.V1), sprite.Image.Failure);
     }
 

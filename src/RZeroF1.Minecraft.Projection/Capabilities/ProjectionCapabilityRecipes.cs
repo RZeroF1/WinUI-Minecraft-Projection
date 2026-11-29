@@ -35,7 +35,7 @@ internal static class ProjectionCapabilityRecipes
             "PistonHeadRenderer" => [new(K.MovedBlock, R.SpecialModel, D.BlockEntityData | D.BlockState, "NoMovedBlock"), Animate()],
             "BeaconRenderer" => [Base(), new(K.Beam, R.RuntimeEffect, D.World | D.Time | D.Sprite, "InactiveBeam")],
             "TheEndPortalRenderer" => [new(K.PortalSurface, R.SpecialModel, D.World | D.Sprite), Animate()],
-            "TheEndGatewayRenderer" => [new(K.PortalSurface, R.SpecialModel, D.World | D.Sprite),
+            "TheEndGatewayRenderer" => [new(K.PortalSurface, R.SpecialModel, D.World | D.Sprite, "NoVisiblePortalFaces"),
                 new(K.Beam, R.RuntimeEffect, D.World | D.Time | D.Sprite, "InactiveBeam"), Animate()],
             "ConduitRenderer" => [Parts(), new(K.WorldEffect, R.RuntimeEffect, D.World | D.Camera | D.Sprite, "InactiveConduit"), Animate()],
             "StructureBlockRenderer" or "BlockEntityWithBoundingBoxRenderer" or "TestInstanceRenderer" =>

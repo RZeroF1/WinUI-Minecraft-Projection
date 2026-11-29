@@ -7,7 +7,7 @@ namespace RZeroF1.Minecraft.Projection;
 internal static class ProjectionEmbeddedProducer
 {
     internal static ProjectionSpecialModelResult Build(ProjectionRenderPlanInput input, ProjectionResourceSet resources,
-        ProjectionItemResourceLibrary library, CancellationToken token)
+        ProjectionItemResourceLibrary library, CancellationToken token, bool animate = false)
     {
         var view = new ProjectionEmbeddedView(resources, token);
         var recipe = input.Declaration.Recipe!;
@@ -28,7 +28,8 @@ internal static class ProjectionEmbeddedProducer
                     { policy += "/HiddenTrialState=" + state; return; }
                     if (state is not ("waiting_for_players" or "active")) throw new ProjectionViewException(S.UnknownData, "MissingTrialState");
                 }
-                ProjectionEntityDisplay.Render(view, Required(input.Visual.DisplayEntity), profile);
+                ProjectionEntityDisplay.Render(view, Required(input.Visual.DisplayEntity), profile, animate,
+                    ProjectionAnimationCompatibility.UsesClassicSpawnerTransform(input.Profile.Client));
                 return;
             }
             var brush = recipe is "SuspiciousSandRenderer" or "BrushableBlockRenderer";
