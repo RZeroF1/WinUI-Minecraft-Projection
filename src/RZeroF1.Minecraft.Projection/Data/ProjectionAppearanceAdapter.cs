@@ -111,17 +111,32 @@ internal static class ProjectionAppearanceAdapter
         catch (JsonException) { return null; }
     }
 
-    internal static ProjectionVisualField<ProjectionEntityVisual> ReadEntity(NbtCompound payload, CancellationToken cancellationToken)
+    internal static ProjectionVisualField<ProjectionEntityVisual> ReadEntity(NbtCompound payload, CancellationToken cancellationToken,
+        bool trial = false, int? dataVersion = null)
     {
-        if (!payload.TryGetValue("SpawnData", out var raw)) return ProjectionVisualField<ProjectionEntityVisual>.Unknown("MissingSpawnData");
+        if (!payload.TryGetValue(trial ? "spawn_data" : "SpawnData", out var raw)) return ProjectionVisualField<ProjectionEntityVisual>.Unknown("MissingSpawnData");
         if (raw is not NbtCompound spawn) return ProjectionVisualField<ProjectionEntityVisual>.Invalid("InvalidSpawnData");
         // The caller already selected a known source profile. Recognize both
         // retained encodings explicitly; never guess an entity when neither exists.
         if (spawn.ContainsKey("entity") && (spawn.GetCompound("entity") is null || spawn.ContainsKey("id")))
             return ProjectionVisualField<ProjectionEntityVisual>.Invalid("AmbiguousOrInvalidSpawnData");
         var entity = spawn.ContainsKey("entity") ? spawn.GetCompound("entity") : spawn;
-        if (entity?.GetString("id") is not { } id) return ProjectionVisualField<ProjectionEntityVisual>.Unknown("MissingDisplayEntityId");
-        return ProjectionVisualStateAdapter.IsResourceId(id)
+        if (entity?.GetString("id") is not { } rawId) return entity?.ContainsKey("id") == true
+            ? ProjectionVisualField<ProjectionEntityVisual>.Invalid("InvalidDisplayEntityId")
+            : ProjectionVisualField<ProjectionEntityVisual>.Unknown("MissingDisplayEntityId");
+        if (dataVersion is not null && (trial || dataVersion >= 2860) != spawn.ContainsKey("entity"))
+            return ProjectionVisualField<ProjectionEntityVisual>.Invalid("SpawnDataSchemaMismatch");
+        if (dataVersion is 184 or 512)
+        {
+            rawId = rawId switch
+            {
+                "Pig" => "pig", "Sheep" => "sheep", "Slime" => "slime", "Spider" => "spider", "CaveSpider" => "cave_spider",
+                _ => rawId
+            };
+            if (rawId.Length is > 0 and <= 128 && rawId.All(char.IsAsciiLetterOrDigit) && rawId.Any(char.IsAsciiLetterUpper))
+                return ProjectionVisualField<ProjectionEntityVisual>.Known(new(rawId, ProjectionVisualStateAdapter.Copy(entity, cancellationToken)));
+        }
+        return ProjectionVisualStateAdapter.TryResourceId(rawId, out var id)
             ? ProjectionVisualField<ProjectionEntityVisual>.Known(new(id, ProjectionVisualStateAdapter.Copy(entity, cancellationToken)))
             : ProjectionVisualField<ProjectionEntityVisual>.Invalid("InvalidDisplayEntityId");
     }

@@ -309,8 +309,6 @@ internal sealed partial class ProjectionModelBaker
         foreach (var primitive in special.Primitives)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            _specialOutputBytes = checked(_specialOutputBytes + primitive.Vertices.LongLength * 36 + primitive.Indices.LongLength * 4);
-            if (_specialOutputBytes > MaxSpecialGeometryBytes) throw new InvalidDataException("SpecialGeometryBudgetExceeded");
             var vertices = primitive.Vertices.Select(vertex =>
             {
                 vertex.Position += new Vector3(block.Position.X, block.Position.Y, block.Position.Z) - center;
@@ -331,12 +329,13 @@ internal sealed partial class ProjectionModelBaker
         _materialTextureIds.TryAdd(stateKey, material.TextureId);
         var mode = material.Role switch
         {
-            ProjectionMaterialRole.Cutout => 1,
+            ProjectionMaterialRole.Cutout => material.PreserveOrder ? 3 : 1,
             ProjectionMaterialRole.Blend => 2,
+            ProjectionMaterialRole.Additive => 4,
             _ => 0
         };
         var chunk = (FloorDiv(blockPosition.X, 16), FloorDiv(blockPosition.Y, 16), FloorDiv(blockPosition.Z, 16));
-        var key = (material.TextureId, mode, chunk.Item1, chunk.Item2, chunk.Item3, mode == 2 ? ++_blendFace : 0);
+        var key = (material.TextureId, mode, chunk.Item1, chunk.Item2, chunk.Item3, mode == 2 || material.PreserveOrder ? ++_blendFace : 0);
         if (!_batches.TryGetValue(key, out var batch))
         {
             batch = new BatchBuilder(material.TextureId, mode, chunk.Item1, chunk.Item2, chunk.Item3);
@@ -560,7 +559,7 @@ internal sealed partial class ProjectionModelBaker
             _warnings.Add(warning);
     }
 
-    private static Vector3[] CreateCorners(Vector3 from, Vector3 to) =>
+    internal static Vector3[] CreateCorners(Vector3 from, Vector3 to) =>
     [
         new(from.X, from.Y, from.Z),
         new(to.X, from.Y, from.Z),
@@ -572,7 +571,7 @@ internal sealed partial class ProjectionModelBaker
         new(from.X, to.Y, to.Z)
     ];
 
-    private static void TransformCorners(
+    internal static void TransformCorners(
         Vector3[] corners,
         ProjectionElementRotation? elementRotation,
         Matrix4x4 stateRotation)

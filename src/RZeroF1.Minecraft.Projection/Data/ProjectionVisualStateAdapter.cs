@@ -23,7 +23,12 @@ internal sealed record ProjectionSignVisual(ProjectionSignSide Front, Projection
 {
     internal bool IsEmpty => Front.IsEmpty && (Back?.IsEmpty ?? true);
 }
-internal sealed record ProjectionItemVisual(int Slot, string Id, int Count, ProjectionVisualValue? Components);
+internal sealed record ProjectionItemVisual(int Slot, string Id, int Count, ProjectionVisualValue? Components, int LegacyDamage = 0)
+{
+    internal ProjectionItemVisual? SelectedBundleItem { get; init; }
+    internal ProjectionVisualValue? Component(string name) => Components?.Fields?.GetValueOrDefault("minecraft:" + name)
+        ?? Components?.Fields?.GetValueOrDefault(name);
+}
 internal sealed record ProjectionPatternVisual(string Pattern, string Color);
 // Preserve ordered-list consumption while carrying the separately adapted base color.
 internal sealed record ProjectionBannerVisual(string BaseColor, IReadOnlyList<ProjectionPatternVisual> Layers)
@@ -45,7 +50,11 @@ internal sealed record ProjectionVisualState(
     ProjectionVisualField<ProjectionEntityVisual> DisplayEntity,
     ProjectionVisualField<IReadOnlyList<string>> PotSides,
     ProjectionVisualField<IReadOnlyList<ProjectionPotSideVisual>> PotSideDetails,
-    ProjectionVisualField<string> BedColor);
+    ProjectionVisualField<string> BedColor)
+{
+    internal ProjectionVisualField<int>? HitDirection { get; init; }
+    internal ProjectionVisualField<bool>? AlignToBottom { get; init; }
+}
 
 internal static class ProjectionVisualStateAdapter
 {
@@ -86,14 +95,12 @@ internal static class ProjectionVisualStateAdapter
             // Each field adapts independently: an invalid unrelated field cannot turn
             // known contents into empty, or poison ordinary block geometry.
             sign = ReadSign(payload, profile.Sign, cancellationToken);
-            items = ReadItems(payload, profile.Items, state, cancellationToken);
             if (state.Name.Contains("banner", StringComparison.Ordinal))
                 patterns = ReadPatterns(payload, profile, state.Name, cancellationToken);
             var modern = profile.Head is ProjectionHeadDataSchema.ResolvableProfile or ProjectionHeadDataSchema.ProfileWithSkinPatch;
             appearance = ProjectionAppearanceAdapter.ReadHead(payload, modern, cancellationToken);
             if (!modern && profile.Head == ProjectionHeadDataSchema.SkullOwner && payload.ContainsKey("Owner"))
                 appearance = ProjectionAppearanceAdapter.ReadHead(payload, false, cancellationToken);
-            entity = ProjectionAppearanceAdapter.ReadEntity(payload, cancellationToken);
             var targetNamedPot = targetVersionId is "26.3" or "26.4-snapshot-6";
             var potSchema = profile.Pot == ProjectionPotDataSchema.Unavailable && profile.DataVersion == 3120
                 ? ProjectionPotDataSchema.Unavailable : profile.Pot;
@@ -139,7 +146,27 @@ internal static class ProjectionVisualStateAdapter
             bed = ProjectionVisualField<string>.Invalid("MissingBedColor");
         if (profile.Bed == ProjectionBedDataSchema.ColorNbt && payload is null)
             bed = ProjectionVisualField<string>.Unknown(reason);
-        return new(profile, sign, items, patterns, appearance, entity, sides, sideDetails, bed);
+        var stackSchema = profile.Items;
+        ProjectionVisualField<int>? hit = null;
+        ProjectionVisualField<bool>? align = null;
+        if (payload is not null && stackSchema != ProjectionItemDataSchema.Unknown)
+        {
+            var carrier = ProjectionBlockEntityBindings.TypeForBlock(state.Name);
+            if (carrier is "minecraft:campfire" or "minecraft:brushable_block" or "minecraft:shelf" or "minecraft:vault")
+                items = ReadItems(payload, stackSchema, state, cancellationToken);
+            if (carrier == "minecraft:brushable_block")
+                hit = !payload.ContainsKey("hit_direction") ? ProjectionVisualField<int>.Unknown("MissingHitDirection") :
+                    Integer(payload, "hit_direction") is >= 0 and <= 5 and var direction ? ProjectionVisualField<int>.Known(direction) :
+                    ProjectionVisualField<int>.Invalid("InvalidHitDirection");
+            if (carrier == "minecraft:shelf")
+                align = !payload.ContainsKey("align_items_to_bottom") ? ProjectionVisualField<bool>.Known(false) :
+                    Integer(payload, "align_items_to_bottom") is int flag && flag is 0 or 1 ? ProjectionVisualField<bool>.Known(flag == 1) :
+                    ProjectionVisualField<bool>.Invalid("InvalidShelfAlignment");
+            if (carrier is "minecraft:mob_spawner" or "minecraft:trial_spawner")
+                entity = ProjectionAppearanceAdapter.ReadEntity(payload, cancellationToken, carrier == "minecraft:trial_spawner", sourceDataVersion);
+        }
+        return new(profile, sign, items, patterns, appearance, entity, sides, sideDetails, bed)
+        { HitDirection = hit, AlignToBottom = align };
     }
 
     private static (ProjectionVisualField<IReadOnlyList<string>> Sides,
@@ -315,26 +342,49 @@ internal static class ProjectionVisualStateAdapter
         ProjectionItemDataSchema schema, ProjectionState state, CancellationToken cancellationToken)
     {
         var modern = schema == ProjectionItemDataSchema.Components;
-        var key = payload.ContainsKey("Items") ? "Items" : "items";
+        var carrier = ProjectionBlockEntityBindings.TypeForBlock(state.Name);
+        var single = carrier is "minecraft:vault" or "minecraft:brushable_block";
+        if (carrier == "minecraft:vault")
+        {
+            if (!payload.TryGetValue("shared_data", out var shared)) return ProjectionVisualField<IReadOnlyList<ProjectionItemVisual>>.Unknown("MissingVaultSharedData");
+            if (shared is not NbtCompound data) return ProjectionVisualField<IReadOnlyList<ProjectionItemVisual>>.Invalid("InvalidVaultSharedData");
+            if (!data.ContainsKey("display_item")) return ProjectionVisualField<IReadOnlyList<ProjectionItemVisual>>.Known([]);
+            payload = data;
+        }
+        var key = single ? carrier == "minecraft:vault" ? "display_item" : "item" : payload.ContainsKey("Items") ? "Items" : "items";
         if (!payload.TryGetValue(key, out var raw)) return ProjectionVisualField<IReadOnlyList<ProjectionItemVisual>>.Unknown("MissingDisplayedItems");
-        if (raw is not NbtList list) return ProjectionVisualField<IReadOnlyList<ProjectionItemVisual>>.Invalid("InvalidDisplayedItems");
+        if (single && raw is NbtCompound { Count: 0 }) return ProjectionVisualField<IReadOnlyList<ProjectionItemVisual>>.Known([]);
+        if (single ? raw is not NbtCompound : raw is not NbtList) return ProjectionVisualField<IReadOnlyList<ProjectionItemVisual>>.Invalid("InvalidDisplayedItems");
+        if (raw is NbtList { Count: > 64 }) return ProjectionVisualField<IReadOnlyList<ProjectionItemVisual>>.Invalid("DisplayedSlotBudget");
+        IEnumerable<NbtTag> entries = single ? [raw] : (NbtList)raw;
         var items = new List<ProjectionItemVisual>();
         var slots = new HashSet<int>();
-        foreach (var value in list)
+        string? issue = null;
+        var maxSlots = single ? 1 : carrier == "minecraft:campfire" ? 4 : 3;
+        foreach (var value in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (value is not NbtCompound item || item.GetString("id") is not { } id || !IsResourceId(id))
-                return ProjectionVisualField<IReadOnlyList<ProjectionItemVisual>>.Invalid("InvalidItemId");
-            var slot = Integer(item, "Slot") ?? Integer(item, "slot");
-            var maxSlots = state.Name is "minecraft:campfire" or "minecraft:soul_campfire" ? 4 : 3;
-            var count = Integer(item, modern ? "count" : "Count") ?? (modern ? 1 : -1);
-            if (slot is null || slot < 0 || slot >= maxSlots || !slots.Add(slot.Value) || count < 0 || count > 99)
-                return ProjectionVisualField<IReadOnlyList<ProjectionItemVisual>>.Invalid("InvalidItemSlotOrCount");
+            if (value is not NbtCompound item) { issue ??= "InvalidItemStack"; continue; }
+            var slot = single ? 0 : Integer(item, "Slot") ?? Integer(item, "slot");
+            if (slot is null || slot < 0 || slot >= maxSlots) { issue ??= "InvalidItemSlot"; continue; }
+            if (!slots.Add(slot.Value))
+            {
+                issue ??= "DuplicateItemSlot";
+                items.RemoveAll(previous => previous.Slot == slot);
+                continue;
+            }
+            if (item.GetString("id") is not { } rawId || !TryResourceId(rawId, out var id)) { issue ??= "InvalidItemId"; continue; }
+            var countKey = modern ? "count" : "Count";
+            var count = Integer(item, countKey) ?? (modern && !item.ContainsKey(countKey) && !item.ContainsKey("Count") ? 1 : -1);
+            if (count is < 0 or > 99) { issue ??= "InvalidItemCount"; continue; }
             if (id == "minecraft:air" || count == 0) continue;
             item.TryGetValue(modern ? "components" : "tag", out var components);
-            items.Add(new(slot.Value, id, count, components is null ? null : Copy(components, cancellationToken)));
+            if (components is not (null or NbtCompound)) { issue ??= "InvalidItemComponentTree"; continue; }
+            items.Add(new(slot.Value, id, count, components is null ? null : Copy(components, cancellationToken), Integer(item, "Damage") ?? 0));
         }
-        return ProjectionVisualField<IReadOnlyList<ProjectionItemVisual>>.Known(items.AsReadOnly());
+        var ordered = items.OrderBy(item => item.Slot).ToArray();
+        return issue is null ? ProjectionVisualField<IReadOnlyList<ProjectionItemVisual>>.Known(ordered) :
+            new(ProjectionVisualDataStatus.Invalid, ordered, issue);
     }
 
     private static ProjectionVisualField<ProjectionBannerVisual> ReadPatterns(NbtCompound payload,
@@ -392,6 +442,13 @@ internal static class ProjectionVisualStateAdapter
         return colon > 0 && colon < value.Length - 1 && value.IndexOf(':', colon + 1) < 0 &&
             value[..colon].All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '_' or '.' or '-') &&
             value[(colon + 1)..].All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '_' or '/' or '.' or '-');
+    }
+
+    internal static bool TryResourceId(string value, out string id)
+    {
+        id = value.Contains(':') ? value : "minecraft:" + value;
+        return id.Length <= 512 && IsResourceId(id) && !id.Contains("..", StringComparison.Ordinal) &&
+            !id.Contains("//", StringComparison.Ordinal) && !id.Contains(":/", StringComparison.Ordinal) && !id.EndsWith('/');
     }
 
     internal static ProjectionVisualValue Copy(NbtTag value, CancellationToken cancellationToken)

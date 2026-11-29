@@ -25,6 +25,19 @@ struct Vertex
 };
 static_assert(sizeof(Vertex) == 36);
 
+enum MeshMaterial { Opaque = 0, Cutout = 1, Translucent = 2, OrderedCutout = 3, Additive = 4 };
+
+static int DrawPass(int mode)
+{
+    switch (mode)
+    {
+    case OrderedCutout: return 2;
+    case Additive: return 3;
+    case Translucent: return 4;
+    default: return mode;
+    }
+}
+
 struct Mesh
 {
     ComPtr<ID3D11Buffer> vertices;
@@ -63,7 +76,9 @@ struct Renderer
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11SamplerState> filteredSampler;
     ComPtr<ID3D11BlendState> blend;
+    ComPtr<ID3D11BlendState> additive;
     ComPtr<ID3D11DepthStencilState> noDepthWrite;
+    ComPtr<ID3D11DepthStencilState> orderedCutoutDepth;
     std::vector<Mesh> meshes;
     std::vector<Mesh> sliceMeshes;
     unsigned long long meshBytes = 0;
@@ -246,8 +261,9 @@ float4 PS(Out input) : SV_TARGET {
     uint tw, th;
     tex.GetDimensions(tw, th);
     float footprint = max(length(ddx(input.uv) * float2(tw, th)), length(ddy(input.uv) * float2(tw, th)));
-    float4 color = (params.x > 0.5 && params.x < 1.5 || footprint <= 1 ? tex.SampleLevel(pointSampler, input.uv, 0) : tex.Sample(filteredSampler, input.uv)) * input.color;
-    if (params.x > 0.5 && params.x < 1.5)
+    bool cutout = params.x == 1 || params.x == 3;
+    float4 color = (cutout || footprint <= 1 ? tex.SampleLevel(pointSampler, input.uv, 0) : tex.Sample(filteredSampler, input.uv)) * input.color;
+    if (cutout)
         clip(color.a - 0.1);
 
     return color;
@@ -343,6 +359,9 @@ float4 PS(Out input) : SV_TARGET {
         hr = device->CreateBlendState(&blendDesc, &blend);
         if (FAILED(hr))
             return hr;
+        targetBlend.DestBlend = D3D11_BLEND_ONE;
+        hr = device->CreateBlendState(&blendDesc, &additive);
+        if (FAILED(hr)) return hr;
 
         D3D11_DEPTH_STENCIL_DESC depthDesc{};
         depthDesc.DepthEnable = TRUE;
@@ -351,6 +370,9 @@ float4 PS(Out input) : SV_TARGET {
         hr = device->CreateDepthStencilState(&depthDesc, &noDepthWrite);
         if (FAILED(hr))
             return hr;
+        depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+        hr = device->CreateDepthStencilState(&depthDesc, &orderedCutoutDepth);
+        if (FAILED(hr)) return hr;
 
         return panel ? panel->SetSwapChain(swap.Get()) : S_OK;
     }
@@ -444,16 +466,17 @@ float4 PS(Out input) : SV_TARGET {
         std::stable_sort(ordered.begin(), ordered.end(), [&](Mesh* left, Mesh* right)
         {
             if (left->mode != right->mode)
-                return left->mode < right->mode;
-            return left->mode == 2 ? distance(left) > distance(right) : false;
+                return DrawPass(left->mode) < DrawPass(right->mode);
+            return left->mode == Translucent && distance(left) > distance(right);
         });
 
         for (auto* mesh : ordered)
         {
-            context->OMSetBlendState(
-                mesh->mode == 2 ? blend.Get() : nullptr, nullptr, 0xffffffff);
-            context->OMSetDepthStencilState(
-                mesh->mode == 2 ? noDepthWrite.Get() : nullptr, 0);
+            auto blendState = mesh->mode == Translucent ? blend.Get() : mesh->mode == Additive ? additive.Get() : nullptr;
+            auto depthState = mesh->mode == OrderedCutout ? orderedCutoutDepth.Get() : nullptr;
+            if (mesh->mode == Translucent || mesh->mode == Additive) depthState = noDepthWrite.Get();
+            context->OMSetBlendState(blendState, nullptr, 0xffffffff);
+            context->OMSetDepthStencilState(depthState, 0);
             constants.params[0] = (float)mesh->mode;
             constants.params[1] = (float)clipAxis;
             constants.params[2] = clipMinimum;

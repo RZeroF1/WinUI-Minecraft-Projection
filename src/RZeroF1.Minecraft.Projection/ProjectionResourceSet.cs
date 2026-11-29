@@ -108,20 +108,20 @@ internal sealed class ProjectionResourceSet : IDisposable
         _warnings.Clear();
     }
 
-    internal byte[]? Read(string path)
+    internal byte[]? Read(string path, long maximumBytes = MaxResourceBytes)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ValidatePath(path);
         if (_cache.TryGetValue(path, out var cached))
-            return cached;
+            return cached.LongLength <= maximumBytes ? cached : throw new InvalidDataException($"Resource {path} exceeds the read budget.");
 
         for (var index = _layers.Count - 1; index >= 0; index--)
         {
             var entry = _layers[index].GetEntry(path);
             if (entry is null)
                 continue;
-            if (entry.Length > MaxResourceBytes)
-                throw new InvalidDataException($"资源 {path} 超过 {MaxResourceBytes:N0} 字节上限。");
+            if (entry.Length > Math.Min(maximumBytes, MaxResourceBytes))
+                throw new InvalidDataException($"资源 {path} 超过 {Math.Min(maximumBytes, MaxResourceBytes):N0} 字节上限。");
 
             using var input = entry.Open();
             using var output = new MemoryStream((int)Math.Min(entry.Length, int.MaxValue));
@@ -135,7 +135,7 @@ internal sealed class ProjectionResourceSet : IDisposable
             return bytes;
         }
 
-        return ReadExternalAssetObject(path);
+        return ReadExternalAssetObject(path, maximumBytes);
     }
 
     internal void RegisterDerivedTexture(string textureId, byte[] png, bool hasTransparency)
@@ -422,7 +422,7 @@ internal sealed class ProjectionResourceSet : IDisposable
             : Read(ResourcePath(textureId, "textures", ".png"));
     }
 
-    private byte[]? ReadExternalAssetObject(string path)
+    private byte[]? ReadExternalAssetObject(string path, long maximumBytes = MaxResourceBytes)
     {
         if (!path.StartsWith("assets/", StringComparison.Ordinal))
             return null;
@@ -431,7 +431,7 @@ internal sealed class ProjectionResourceSet : IDisposable
         if (!_assetObjectHashes.TryGetValue(assetPath, out var hash))
             return null;
         if (_assetObjectCache.TryGetValue(hash, out var cached))
-            return cached;
+            return cached.LongLength <= maximumBytes ? cached : throw new InvalidDataException($"Asset object {path} exceeds the read budget.");
         var root = DiscoverAssetObjectRoot();
         if (root is null)
             return null;
@@ -439,7 +439,7 @@ internal sealed class ProjectionResourceSet : IDisposable
         if (!File.Exists(objectPath))
             return null;
         var file = new FileInfo(objectPath);
-        if (file.Length <= 0 || file.Length > MaxResourceBytes)
+        if (file.Length <= 0 || file.Length > Math.Min(maximumBytes, MaxResourceBytes))
             throw new InvalidDataException($"Asset object {path} exceeds the resource budget.");
         var bytes = File.ReadAllBytes(objectPath);
         if (!Convert.ToHexString(SHA1.HashData(bytes)).Equals(hash, StringComparison.OrdinalIgnoreCase))

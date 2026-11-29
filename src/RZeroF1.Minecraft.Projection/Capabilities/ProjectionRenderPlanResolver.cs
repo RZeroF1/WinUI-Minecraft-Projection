@@ -12,7 +12,9 @@ internal sealed record ProjectionRenderPlan(
     ProjectionContributionBounds Bounds, ProjectionCapabilityDeclaration Declaration,
     ProjectionCapabilityAssessment Assessment, bool UsesPlaceholder, string? DataIssue)
 {
+    internal IReadOnlyList<ProjectionSubviewLayer> EmbeddedLayers { get; init; } = [];
     internal long EstimatedCpuBytes => 256L + (Source.Region?.Length ?? 0) * 2L +
+        EmbeddedLayers.Sum(layer => 96L + layer.Name.Length * 2L) +
         Assessment.Contributions.Sum(contribution => 128L + contribution.Evidence.Length * 2L);
 }
 
@@ -53,6 +55,10 @@ internal static class ProjectionRenderPlanResolver
         var path = state.Name is "minecraft:water" or "minecraft:lava" ? ProjectionRenderPath.Fluid :
             IsInvisible(state) ? ProjectionRenderPath.Invisible : ProjectionRenderPath.Model;
         var declaration = ProjectionRenderCapabilityRegistry.Vanilla.Declare(profile.Client, type, path);
+        if (profile.Client.Embedded is { } embedded && embedded.Recipe(type) is { } embeddedRecipe &&
+            declaration.Recipe is null)
+            declaration = new(ProjectionDeclarationStatus.Known, profile.Client.RequestedVersion, type, embeddedRecipe,
+                ProjectionRenderCapabilityRegistry.Vanilla.Providers[embeddedRecipe], ProjectionCapabilityRecipes.Requirements(embeddedRecipe, false));
         if (binding.Issue is not null || !state.Name.StartsWith("minecraft:", StringComparison.Ordinal) && type is null)
             declaration = declaration with { Status = ProjectionDeclarationStatus.UnknownType };
         var visual = ProjectionVisualStateAdapter.Adapt(state, binding.PayloadTrusted ? payload : null,
@@ -100,7 +106,7 @@ internal static class ProjectionRenderPlanResolver
         return new(new(position, input.Block.Region), input.DocumentIdentity, input.Profile.ResourceGeneration, input.Profile.Source,
             ordinary.Bounds ?? new(new(position.X, position.Y, position.Z), new((float)position.X + 1, (float)position.Y + 1, (float)position.Z + 1)),
             declaration, assessment, !ordinary.HasGeometry && !ordinary.IsFluid && !ordinary.IsInvisible && !ordinary.IsPreviewFiltered && (!specialVisible || brokenOrdinary),
-            input.DataIssue);
+            input.DataIssue) { EmbeddedLayers = ordinary.SpecialContributions?.Values.FirstOrDefault(value => value.Layers is not null)?.Layers ?? [] };
     }
 
     private static (S State, string Evidence)? GetSpecialObservation(
@@ -133,7 +139,7 @@ internal static class ProjectionRenderPlanResolver
                 visual.Sign.Value!.IsEmpty ? (S.KnownEmpty, "Adapted front/back messages explicitly empty") : (S.Unsupported, "Text geometry not produced or provider coverage incomplete");
         if (requirement.Kind == K.ItemContent || requirement.EmptyCondition == "NoDisplayedItems")
             return visual.Items.Status != ProjectionVisualDataStatus.Known ? (S.UnknownData, visual.Items.Evidence) :
-                visual.Items.Value!.Count == 0 ? (S.KnownEmpty, "Adapted displayed item list explicitly empty") : (S.Unsupported, "Item view producer not implemented");
+                visual.Items.Value!.Count == 0 ? (S.KnownEmpty, "Adapted displayed item list explicitly empty") : (S.Unsupported, "No item geometry observation");
         if (requirement.Kind == K.SurfacePatterns)
         {
             if (requirement.EmptyCondition == "UndecoratedSides")

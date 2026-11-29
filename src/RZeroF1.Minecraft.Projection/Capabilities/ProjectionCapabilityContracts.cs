@@ -12,7 +12,7 @@ internal enum ProjectionMechanismFamily
 internal enum ProjectionCapabilityResult { Full, StaticLimited, Partial, Unsupported }
 internal enum ProjectionContributionState
 {
-    Resolved, StaticLimited, KnownEmpty, UnknownData, ResourceFailure, DisabledByPolicy, Unsupported
+    Resolved, StaticLimited, KnownEmpty, UnknownData, ResourceFailure, DisabledByPolicy, Unsupported, InvalidData, Partial
 }
 
 internal enum ProjectionContributionKind
@@ -91,7 +91,7 @@ internal static class ProjectionCapabilityEvaluator
         var complete = declaration.Status == ProjectionDeclarationStatus.Known && results.Count > 0 &&
             results.All(item => item.State is ProjectionContributionState.Resolved or ProjectionContributionState.StaticLimited or
                 ProjectionContributionState.KnownEmpty or ProjectionContributionState.DisabledByPolicy);
-        var visible = results.Any(item => item.State is ProjectionContributionState.Resolved or ProjectionContributionState.StaticLimited);
+        var visible = results.Any(item => item.State is ProjectionContributionState.Resolved or ProjectionContributionState.StaticLimited or ProjectionContributionState.Partial);
         var result = complete
             ? results.Any(item => item.State == ProjectionContributionState.StaticLimited)
                 ? ProjectionCapabilityResult.StaticLimited : ProjectionCapabilityResult.Full

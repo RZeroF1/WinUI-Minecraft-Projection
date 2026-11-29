@@ -63,7 +63,7 @@ internal sealed class ProjectionModelResolver
         };
     }
 
-    private static ProjectionModelElement? ConvertElement(ProjectionElementDefinition definition)
+    internal static ProjectionModelElement? ConvertElement(ProjectionElementDefinition definition)
     {
         if (definition.From is not { Length: 3 } from || definition.To is not { Length: 3 } to)
             return null;

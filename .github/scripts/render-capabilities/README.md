@@ -1,5 +1,7 @@
 # 渲染能力规格维护
 
+`python .github/scripts/render-capabilities/build_embedded.py <版本资源根目录>` 从 P4 规格所列的精确版本重新校验官方客户端、可用映射、ItemModels 与 special 注册集合，以及承载者和资源布局。该命令只读并逐字节比较规格。扩展时以 `--versions` 给出完整版本列表，使用 `--write` 生成待审查规格。
+
 `build_spec.py` 将独立验证过的注册台账转成 SDK 的精简事实规格。输入目录作为参数传递，不将本机路径写入 SDK。
 
 ```powershell

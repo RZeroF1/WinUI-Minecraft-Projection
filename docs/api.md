@@ -1,5 +1,23 @@
 # API 与宿主接入
 
+## 嵌入物品与实体
+
+`LoadAsync` 和 `ApplyResourcePackAsync` 在烘焙场景时读取源投影的 Block Entity 数据，并用目标客户端和当前覆盖包解析模型。营火使用四个 `fixed` 槽位，考古方块按 `dusted` 和命中面显露一个 `fixed` 物品，展示架使用三个 `on_shelf` 槽位，宝库使用 `shared_data.display_item` 和 `ground`。宝库采用固定旋转和可复现的堆叠偏移。`chiseled_bookshelf` 的占槽外观由普通方块模型产生。
+
+目标由客户端文件的 SHA256 选择。源 `DataVersion` 单独决定 `Count/tag`、`count/components` 和实体封装。普通刷怪笼与试炼刷怪笼共享五种成年或静态模型：猪、羊、史莱姆、蜘蛛和洞穴蜘蛛。鞍、羊毛、蜘蛛眼和史莱姆外壳按各自的模型、纹理和材质生成。试炼状态控制实体可见性。公开调用顺序、线程及释放方式与普通投影一致。
+
+P4 规格 `Capabilities/p4-compatibility.json` 登记了 55 个精确客户端身份和 15 个机制组。下表给出本轮最早验证到的目标。夹在两个端点之间的其他构建须单独登记。
+
+| 承载者 | 首个已验目标 | 已验差异 |
+|---|---|---|
+| 普通刷怪笼 | 1.8.9 | 1.8.9 使用具名投影源。1.9.4、1.10.2 还处理相应源格式中的 `Pig`、`Sheep`、`Slime`、`Spider`、`CaveSpider`。 |
+| 营火 | 1.14 | 历史 item model 与 override。1.21.4 出现现代 ItemModels 分派。 |
+| 考古方块 | 1.19.4 | `SuspiciousSandRenderer` 与 1.20 的 `BrushableBlockRenderer` 共用显露布局。 |
+| 试炼刷怪笼 / 宝库 | 1.20.3 / 1.20.5 | 这些端点含相应资源与配方。试炼实体与宝库堆叠各用独立显示状态。 |
+| 展示架 | 1.21.9 | 三槽、四向与底部对齐。原版三叉戟在 `on_shelf` 选择物品图，盾牌选择 special。 |
+
+`RenderDiagnostics` 的原因包含 `ItemContent` 或 `EntityContent`，`Model` 字段给出槽位、图层或失败的资源。`StaticLimited` 表示使用固定姿态，`Partial` 表示可见内容中有缺层，`KnownEmpty` 在内部计划中记录正常空槽或静态隐藏。未知源数据、非法值、资源失败和未实现的模型属性分别评估。`VisibleBlockCount` 及材料数量按源坐标计数。蜘蛛眼使用加色混合，盾牌纹样等共面层按声明顺序绘制。原版箱子 `MM-dd` 季节选择按静态日期 1 月 1 日求值。需要实时世界、时钟、幼体模型或在线玩家外观的输入仍有限制。
+
 包 ID 与程序集名称均为 `RZeroF1.Minecraft.Projection`。
 
 SDK 以 `ProjectionSession` 为使用单位。每个 session 持有当前投影文档、客户端资源归档、资源包、模型与纹理缓存、网格、切片索引、相机、D3D11 渲染器及诊断状态。每个视口创建一个 session，关闭视口时释放。

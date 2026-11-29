@@ -21,7 +21,10 @@ internal sealed record ProjectionVanillaRenderVersion(
     string EvidenceKind);
 
 internal sealed record ProjectionVersionSelection(
-    ProjectionVersionStatus Status, string RequestedVersion, ProjectionVanillaRenderVersion? Version);
+    ProjectionVersionStatus Status, string RequestedVersion, ProjectionVanillaRenderVersion? Version)
+{
+    internal ProjectionEmbeddedProfile? Embedded { get; init; }
+}
 
 /// <summary>
 /// Immutable, exact-identity capability census. Has no file/network/GPU side effects.

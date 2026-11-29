@@ -80,7 +80,7 @@ internal static class ProjectionSurfaceComposer
         return rgba;
     }
 
-    private static bool TryDye(string name, out uint rgb)
+    internal static bool TryDye(string name, out uint rgb)
     {
         var index = Array.IndexOf(DyeNames, name);
         if (index < 0) { rgb = 0; return false; }

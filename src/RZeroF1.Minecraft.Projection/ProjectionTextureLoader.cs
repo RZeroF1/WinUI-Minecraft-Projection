@@ -17,8 +17,6 @@ internal static class ProjectionTextureLoader
         if (png is null)
             return new(MissingPng, false, "MissingTexture");
         var result = Decode(png, (uint)png.Length, out var pixels, out var width, out var height);
-        if (width > 16384 || height > 16384 || (long)width * height > 16777216)
-            throw new InvalidDataException("Decoded texture exceeds the 16M pixel budget.");
         if (result < 0)
         {
             if (result == unchecked((int)0x8007000e))
@@ -27,6 +25,8 @@ internal static class ProjectionTextureLoader
         }
         try
         {
+            if (width > 16384 || height > 16384 || (long)width * height > 16777216)
+                throw new InvalidDataException("Decoded texture exceeds the 16M pixel budget.");
             var bytes = new byte[checked((int)(width * height * 4))];
             Marshal.Copy(pixels, bytes, 0, bytes.Length);
             var frameWidth = (int)width;

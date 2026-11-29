@@ -1,5 +1,7 @@
 # 架构
 
+嵌入内容使用 `ProjectionEmbeddedProfile` 选择独立的客户端机制组，复用源数据适配、RenderPlan、PartGraph、Sprite 和材质批次。`ProjectionItemStackView` 从旧 model/override 或现代 ItemModels 节点得到局部几何，随后承载者应用槽位变换。`ProjectionEntityDisplay` 按类型生成主体和可见 feature。每次烘焙持有自己的有界模型解析缓存，同一方块状态的实例模板键包含相应物品或实体数据。切片使用主场景的实际几何，底座资源失败、子视图失败及源方块计数分别处理。
+
 ```text
 宿主应用
   文件选择、客户端发现、键盘与指针事件、帧回调
@@ -60,7 +62,7 @@ P2 的特殊几何由不可变数值配方 `ProjectionPartRecipes` 与独立实�
 
 P3 的表面合成、Font/Glyph 和 Appearance 也通过上述生产链贡献网格与材质。资源身份、源数据 schema、部件几何和纹理布局分别适配，相同模型机制共用 recipe。旗帜合成按有序 layer 与资源 generation 缓存；陶罐按四个命名面选择完整 Sprite，并区分 registry ID 与 inline asset ID；头部膨胀只改变几何，帽层保留原始逻辑 UV 尺寸。专用模板缓存包含实例的 Pattern、文本或 Profile 内容摘要，避免同一 BlockState 的不同外观串用。Reload 清理派生纹理与解析缓存，现有材质、切片、上传和释放协议继续适用。生产贡献状态描述执行情况；已知的文字方向/布局缺陷及未完成的外观验收须独立记录，不能由 `Resolved` 或 GPU 读回存在性替代。
 
-`ProjectionSpriteResolver` 不持有 Native 句柄。Atlas 定义按资源层追加 source，纹理仍按既有优先级最后覆盖；解析结果以资源 Generation 归属，Reload 清除依赖。P2 支持 direct、directory、single、unstitch 和 filter 子集，区分 divisor 裁剪单位、模型画布与 PNG/首帧尺寸；P3 在此基础上增加派生表面与字体纹理。Atlas 色板派生、Item special 和外部账号皮肤未实现。P2 首批资源端点为 1.19.2/26.2/26.3，箱子另有 1.14.4 Double128 验收；P3 陶罐和固定头分别按其机制证据扩展，精确名单见 API 文档，不按相近版本推断支持。
+`ProjectionSpriteResolver` 按资源层追加 atlas source，纹理沿用最后覆盖优先级，Reload 会清除上一代依赖。P2 支持 direct、directory、single、unstitch 和 filter 子集，区分 divisor 裁剪单位、模型画布与 PNG/首帧尺寸。P3 增加派生表面与字体纹理，P4 的物品 special 复用部件配方与 Sprite。Atlas 色板派生和外部账号皮肤仍有限制。P2 首批资源端点为 1.19.2/26.2/26.3，箱子另有 1.14.4 Double128 验收。P3 陶罐和固定头的精确名单见 API 文档。
 
 `ProjectionSession` 持有文档、资源归档、CPU 场景、切片缓存、相机及原生渲染器。连接后的原生渲染器持有目标的独立 COM 引用，拥有 D3D11 设备、上下文、交换链或颜色纹理、深度缓冲区及网格资源。
 

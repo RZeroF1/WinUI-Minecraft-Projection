@@ -33,7 +33,7 @@ internal static class ProjectionBlockEntityBindings
             return data.Format == ProjectionFormat.Litematic && expected is not null
                 ? new(expected, true, null) // Litematic may omit the redundant ID; the winning source block supplies its type.
                 : new(expected, false, "MissingBlockEntityId");
-        var type = sourceDataVersion is 1139 or 1343 && LegacyIds.TryGetValue(rawId, out var legacy)
+        var type = (sourceDataVersion is 1139 or 1343 || sourceDataVersion is 184 or 512 && rawId == "MobSpawner") && LegacyIds.TryGetValue(rawId, out var legacy)
             ? "minecraft:" + legacy : rawId;
         // Old trapped chests used the chest type; the target resource version still
         // selects its own renderer type. Never reinterpret mismatched payload fields.

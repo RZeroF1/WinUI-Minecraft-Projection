@@ -25,7 +25,7 @@ internal sealed record ProjectionVisualDataProfile(int? DataVersion, ProjectionV
     {
         ProjectionVisualDataSchema.LegacyNbt or ProjectionVisualDataSchema.TwoSidedText => ProjectionItemDataSchema.Tag,
         ProjectionVisualDataSchema.Components or ProjectionVisualDataSchema.StructuredText => ProjectionItemDataSchema.Components,
-        _ => ProjectionItemDataSchema.Unknown
+        _ => ProjectionEmbeddedProfile.StackSchema(DataVersion)
     };
     internal ProjectionBannerDataSchema Banner => Schema == ProjectionVisualDataSchema.Unknown
         ? ProjectionBannerDataSchema.Unknown : DataVersion switch
@@ -72,8 +72,12 @@ internal sealed record ProjectionVersionProfile(
     private static readonly FrozenDictionary<string, string> ClientIds = ProjectionRenderCapabilityRegistry.Vanilla
         .Versions.Values.ToFrozenDictionary(version => version.ClientSha256, version => version.Id, StringComparer.OrdinalIgnoreCase);
 
-    internal static ProjectionVersionSelection SelectClient(string actualSha256) =>
-        ClientIds.TryGetValue(actualSha256, out var id)
+    internal static ProjectionVersionSelection SelectClient(string actualSha256)
+    {
+        var embedded = ProjectionEmbeddedProfile.Find(actualSha256);
+        var selected = ClientIds.TryGetValue(actualSha256, out var id)
             ? ProjectionRenderCapabilityRegistry.Vanilla.SelectVersion(id, actualSha256)
-            : new(ProjectionVersionStatus.UnknownVersion, "UnknownClientIdentity", null);
+            : new(ProjectionVersionStatus.UnknownVersion, embedded?.Id ?? "UnknownClientIdentity", null);
+        return selected with { Embedded = embedded?.Profile };
+    }
 }

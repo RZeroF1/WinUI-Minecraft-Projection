@@ -428,11 +428,11 @@ P("left_leg", new(1, -5, 0), new(0, 0, 0),
         return new("BookPlanar", Map(Book.Root));
     }
 
-    private static ProjectionPartNode P(string name, Vector3 offset, Vector3 rotation,
+    internal static ProjectionPartNode P(string name, Vector3 offset, Vector3 rotation,
         ProjectionCuboid[] cubes, ProjectionPartNode[] children) =>
         new(name, new(Vector3.Zero, rotation, offset / 16, Vector3.One, false, false, false), cubes, [], children);
 
-    private static ProjectionCuboid C(Vector3 from, Vector3 size, Vector2 uv, string slot, int width, int height,
+    internal static ProjectionCuboid C(Vector3 from, Vector3 size, Vector2 uv, string slot, int width, int height,
         float inflation = 0, bool mirror = false, ProjectionFaceDirection[]? faces = null) =>
         new((from - new Vector3(inflation)) / 16, (from + size + new Vector3(inflation)) / 16,
             new(slot, ProjectionMaterialRole.Cutout, width, height, "Audited logical part canvas"),

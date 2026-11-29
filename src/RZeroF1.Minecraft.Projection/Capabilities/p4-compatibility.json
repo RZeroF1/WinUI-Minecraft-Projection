@@ -1,0 +1,841 @@
+{
+  "schema": 1,
+  "profiles": [
+    {
+      "carriers": [
+        "SpawnerRenderer"
+      ],
+      "nodes": [],
+      "specials": [],
+      "entities": {
+        "pig": "pig/pig",
+        "saddle": "pig/pig_saddle",
+        "wool": "sheep/sheep_fur",
+        "undercoat": null,
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": true,
+      "legacyChest": true,
+      "splitItemAtlas": false,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "SpawnerRenderer"
+      ],
+      "nodes": [],
+      "specials": [],
+      "entities": {
+        "pig": "pig/pig",
+        "saddle": "pig/pig_saddle",
+        "wool": "sheep/sheep_fur",
+        "undercoat": null,
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": true,
+      "splitItemAtlas": false,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "CampfireRenderer",
+        "SpawnerRenderer"
+      ],
+      "nodes": [],
+      "specials": [],
+      "entities": {
+        "pig": "pig/pig",
+        "saddle": "pig/pig_saddle",
+        "wool": "sheep/sheep_fur",
+        "undercoat": null,
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": true,
+      "splitItemAtlas": false,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "CampfireRenderer",
+        "SpawnerRenderer"
+      ],
+      "nodes": [],
+      "specials": [],
+      "entities": {
+        "pig": "pig/pig",
+        "saddle": "pig/pig_saddle",
+        "wool": "sheep/sheep_fur",
+        "undercoat": null,
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": false,
+      "splitItemAtlas": false,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "CampfireRenderer",
+        "SpawnerRenderer",
+        "SuspiciousSandRenderer"
+      ],
+      "nodes": [],
+      "specials": [],
+      "entities": {
+        "pig": "pig/pig",
+        "saddle": "pig/pig_saddle",
+        "wool": "sheep/sheep_fur",
+        "undercoat": null,
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": false,
+      "splitItemAtlas": false,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "BrushableBlockRenderer",
+        "CampfireRenderer",
+        "SpawnerRenderer"
+      ],
+      "nodes": [],
+      "specials": [],
+      "entities": {
+        "pig": "pig/pig",
+        "saddle": "pig/pig_saddle",
+        "wool": "sheep/sheep_fur",
+        "undercoat": null,
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": false,
+      "splitItemAtlas": false,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "BrushableBlockRenderer",
+        "CampfireRenderer",
+        "SpawnerRenderer",
+        "TrialSpawnerRenderer"
+      ],
+      "nodes": [],
+      "specials": [],
+      "entities": {
+        "pig": "pig/pig",
+        "saddle": "pig/pig_saddle",
+        "wool": "sheep/sheep_fur",
+        "undercoat": null,
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": false,
+      "splitItemAtlas": false,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "BrushableBlockRenderer",
+        "CampfireRenderer",
+        "SpawnerRenderer",
+        "TrialSpawnerRenderer",
+        "VaultRenderer"
+      ],
+      "nodes": [],
+      "specials": [],
+      "entities": {
+        "pig": "pig/pig",
+        "saddle": "pig/pig_saddle",
+        "wool": "sheep/sheep_fur",
+        "undercoat": null,
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": false,
+      "splitItemAtlas": false,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "BrushableBlockRenderer",
+        "CampfireRenderer",
+        "SpawnerRenderer",
+        "TrialSpawnerRenderer",
+        "VaultRenderer"
+      ],
+      "nodes": [
+        "bundle/selected_item",
+        "composite",
+        "condition",
+        "empty",
+        "model",
+        "range_dispatch",
+        "select",
+        "special"
+      ],
+      "specials": [
+        "banner",
+        "bed",
+        "chest",
+        "conduit",
+        "decorated_pot",
+        "hanging_sign",
+        "head",
+        "shield",
+        "shulker_box",
+        "standing_sign",
+        "trident"
+      ],
+      "entities": {
+        "pig": "pig/pig",
+        "saddle": "pig/pig_saddle",
+        "wool": "sheep/sheep_fur",
+        "undercoat": null,
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": false,
+      "splitItemAtlas": false,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "BrushableBlockRenderer",
+        "CampfireRenderer",
+        "SpawnerRenderer",
+        "TrialSpawnerRenderer",
+        "VaultRenderer"
+      ],
+      "nodes": [
+        "bundle/selected_item",
+        "composite",
+        "condition",
+        "empty",
+        "model",
+        "range_dispatch",
+        "select",
+        "special"
+      ],
+      "specials": [
+        "banner",
+        "bed",
+        "chest",
+        "conduit",
+        "decorated_pot",
+        "hanging_sign",
+        "head",
+        "shield",
+        "shulker_box",
+        "standing_sign",
+        "trident"
+      ],
+      "entities": {
+        "pig": "pig/temperate_pig",
+        "saddle": "equipment/pig_saddle/saddle",
+        "wool": "sheep/sheep_wool",
+        "undercoat": "sheep/sheep_wool_undercoat",
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": false,
+      "splitItemAtlas": false,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "BrushableBlockRenderer",
+        "CampfireRenderer",
+        "SpawnerRenderer",
+        "TrialSpawnerRenderer",
+        "VaultRenderer"
+      ],
+      "nodes": [
+        "bundle/selected_item",
+        "composite",
+        "condition",
+        "empty",
+        "model",
+        "range_dispatch",
+        "select",
+        "special"
+      ],
+      "specials": [
+        "banner",
+        "bed",
+        "chest",
+        "conduit",
+        "decorated_pot",
+        "hanging_sign",
+        "head",
+        "player_head",
+        "shield",
+        "shulker_box",
+        "standing_sign",
+        "trident"
+      ],
+      "entities": {
+        "pig": "pig/temperate_pig",
+        "saddle": "equipment/pig_saddle/saddle",
+        "wool": "sheep/sheep_wool",
+        "undercoat": "sheep/sheep_wool_undercoat",
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": false,
+      "splitItemAtlas": false,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "BrushableBlockRenderer",
+        "CampfireRenderer",
+        "ShelfRenderer",
+        "SpawnerRenderer",
+        "TrialSpawnerRenderer",
+        "VaultRenderer"
+      ],
+      "nodes": [
+        "bundle/selected_item",
+        "composite",
+        "condition",
+        "empty",
+        "model",
+        "range_dispatch",
+        "select",
+        "special"
+      ],
+      "specials": [
+        "banner",
+        "bed",
+        "chest",
+        "conduit",
+        "copper_golem_statue",
+        "decorated_pot",
+        "hanging_sign",
+        "head",
+        "player_head",
+        "shield",
+        "shulker_box",
+        "standing_sign",
+        "trident"
+      ],
+      "entities": {
+        "pig": "pig/temperate_pig",
+        "saddle": "equipment/pig_saddle/saddle",
+        "wool": "sheep/sheep_wool",
+        "undercoat": "sheep/sheep_wool_undercoat",
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": false,
+      "splitItemAtlas": false,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "BrushableBlockRenderer",
+        "CampfireRenderer",
+        "ShelfRenderer",
+        "SpawnerRenderer",
+        "TrialSpawnerRenderer",
+        "VaultRenderer"
+      ],
+      "nodes": [
+        "bundle/selected_item",
+        "composite",
+        "condition",
+        "empty",
+        "model",
+        "range_dispatch",
+        "select",
+        "special"
+      ],
+      "specials": [
+        "banner",
+        "bed",
+        "chest",
+        "conduit",
+        "copper_golem_statue",
+        "decorated_pot",
+        "hanging_sign",
+        "head",
+        "player_head",
+        "shield",
+        "shulker_box",
+        "standing_sign",
+        "trident"
+      ],
+      "entities": {
+        "pig": "pig/temperate_pig",
+        "saddle": "equipment/pig_saddle/saddle",
+        "wool": "sheep/sheep_wool",
+        "undercoat": "sheep/sheep_wool_undercoat",
+        "spiderEyes": "spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": false,
+      "splitItemAtlas": true,
+      "shieldFolder": false,
+      "nodeTransform": false,
+      "specialTransformsInJson": false
+    },
+    {
+      "carriers": [
+        "BrushableBlockRenderer",
+        "CampfireRenderer",
+        "ShelfRenderer",
+        "SpawnerRenderer",
+        "TrialSpawnerRenderer",
+        "VaultRenderer"
+      ],
+      "nodes": [
+        "bundle/selected_item",
+        "composite",
+        "condition",
+        "empty",
+        "model",
+        "range_dispatch",
+        "select",
+        "special"
+      ],
+      "specials": [
+        "banner",
+        "bed",
+        "bell",
+        "book",
+        "chest",
+        "conduit",
+        "copper_golem_statue",
+        "decorated_pot",
+        "end_cube",
+        "hanging_sign",
+        "head",
+        "player_head",
+        "shield",
+        "shulker_box",
+        "standing_sign",
+        "trident"
+      ],
+      "entities": {
+        "pig": "pig/pig_temperate",
+        "saddle": "equipment/pig_saddle/saddle",
+        "wool": "sheep/sheep_wool",
+        "undercoat": "sheep/sheep_wool_undercoat",
+        "spiderEyes": "spider/spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": false,
+      "splitItemAtlas": true,
+      "shieldFolder": true,
+      "nodeTransform": true,
+      "specialTransformsInJson": true
+    },
+    {
+      "carriers": [
+        "BrushableBlockRenderer",
+        "CampfireRenderer",
+        "ShelfRenderer",
+        "SpawnerRenderer",
+        "TrialSpawnerRenderer",
+        "VaultRenderer"
+      ],
+      "nodes": [
+        "bundle/selected_item",
+        "composite",
+        "condition",
+        "empty",
+        "model",
+        "range_dispatch",
+        "select",
+        "special"
+      ],
+      "specials": [
+        "banner",
+        "bell",
+        "book",
+        "chest",
+        "conduit",
+        "copper_golem_statue",
+        "decorated_pot",
+        "end_cube",
+        "head",
+        "player_head",
+        "shield",
+        "shulker_box",
+        "trident"
+      ],
+      "entities": {
+        "pig": "pig/pig_temperate",
+        "saddle": "equipment/pig_saddle/saddle",
+        "wool": "sheep/sheep_wool",
+        "undercoat": "sheep/sheep_wool_undercoat",
+        "spiderEyes": "spider/spider_eyes"
+      },
+      "legacyVariants": false,
+      "legacyChest": false,
+      "splitItemAtlas": true,
+      "shieldFolder": true,
+      "nodeTransform": true,
+      "specialTransformsInJson": true
+    }
+  ],
+  "clients": [
+    [
+      "1.8.9",
+      "14f0d96d1a56fb4f5c3b2233d00699525893fe5ce3dcf181e7de59120595d298",
+      null,
+      0
+    ],
+    [
+      "1.9.4",
+      "23e90103a1ca2ac71100004c6d5846de09f85695f579843ef8da41571e60c908",
+      184,
+      0
+    ],
+    [
+      "1.10.2",
+      "7cdf7fcdc1c92584a233bf3c42bd7f0df1bdad3007d306831fe50410692be1e9",
+      512,
+      0
+    ],
+    [
+      "1.11",
+      "f0d11987ea743f55a2c03bf77216e6dc9baea7201cc7bf498ceb18043e984634",
+      819,
+      0
+    ],
+    [
+      "1.11.2",
+      "be3fff4f2cc005a1310a96389efdeb983d2bcb4b8e747c402acd616ae73d0ba2",
+      922,
+      0
+    ],
+    [
+      "1.12",
+      "59e84cf6acc3912e1705ab05c722485afb3ec33343eef4756d8c16edfe6411ca",
+      1139,
+      0
+    ],
+    [
+      "1.12.2",
+      "8ada07da5ee77dad3527bd7278fbd05ee1fc8a597813b216a871a2d7d64cc64f",
+      1343,
+      0
+    ],
+    [
+      "1.13",
+      "d807a5ed9428b6c16b64888fd2b7fa76dcf5c55d06f96f7c0c47762c3fc3e26e",
+      1519,
+      1
+    ],
+    [
+      "1.13.2",
+      "3410887ba652f25792c7675bfaf9140e73b60e93cfbf113a803f8a98cb05c0f9",
+      1631,
+      1
+    ],
+    [
+      "1.14",
+      "93907cbf0655aa5f10d049efa4d745f4250eecc5d0d5d1268046eec3144f323a",
+      1952,
+      2
+    ],
+    [
+      "1.14.4",
+      "b3b2a798e2d67b566008fe4a03767ae2c7ff3f8c7ba6751e7b71fc7299672d0a",
+      1976,
+      2
+    ],
+    [
+      "1.15.1",
+      "6e28ecd008d0ca5e1dcd346dbc2882430f02a77a78864d57acc49fc8bc1b5358",
+      2227,
+      3
+    ],
+    [
+      "1.15.2",
+      "4a73008a73f3824b7c711750a5a37556df8614f193c0a531e292dad159a73a7c",
+      2230,
+      3
+    ],
+    [
+      "1.15",
+      "41eee66b4c8e76c018745a63a46a15097cc1c6482c94b38801054938a010b21b",
+      2225,
+      3
+    ],
+    [
+      "1.16.1",
+      "b4831e7b63b10588ff06ea86322108d916c536446f3aea3ae988b7fe3e1f66ef",
+      2567,
+      3
+    ],
+    [
+      "1.16.2",
+      "19960f4e3c60f2723f361844d2b4020b8bf2160bd91a1e1efde8ce5aea4ff73d",
+      2578,
+      3
+    ],
+    [
+      "1.16.3",
+      "da85197babd989a7de318774cf5d97bcef95e89a70c9fa9a4c8180463e9589fa",
+      2580,
+      3
+    ],
+    [
+      "1.16.4",
+      "d6740464ee2bdf37d285c5d368d2e16497492427fb5783e2db3482bbf0079ed0",
+      2584,
+      3
+    ],
+    [
+      "1.16.5",
+      "00b5ebbc33e95ea88c1ab80601599c9827e9aa861d93ccc2cfcbbfd996e86263",
+      2586,
+      3
+    ],
+    [
+      "1.16",
+      "00740ef4475d4cd0a1d7064f89602f759c45ff9afe29da9b0ee0b9037ebb2a71",
+      2566,
+      3
+    ],
+    [
+      "1.17.1",
+      "a49b4a56c5bbe15c9ed9fe53efa9a591f265a1f5ba7d6aa9739a58ea7a92b79d",
+      2730,
+      3
+    ],
+    [
+      "1.17",
+      "14122287d4e4256c2d65ec8c0ccfa3b56448495fa3ccabc87d0f0eeb4fa1c30f",
+      2724,
+      3
+    ],
+    [
+      "1.18.1",
+      "737c28a56c8980fcd8574465c61538ebde8f511bdd035c69d0cbe27953f892aa",
+      2865,
+      3
+    ],
+    [
+      "1.18.2",
+      "1d09e3639644b6b2254499469d0765cc005a286d19f3fa595b0ed8fb07971ec7",
+      2975,
+      3
+    ],
+    [
+      "1.18",
+      "381e090ef22584526113bcccf26ae38a310a22094d14c2d0dec72b71fdf65aaa",
+      2860,
+      3
+    ],
+    [
+      "1.19.1",
+      "146d4018cfed50c5e77483940653091f186d2eea9ad42fc40939f5c72d6b7f52",
+      3117,
+      3
+    ],
+    [
+      "1.19.2",
+      "e1ac65de9b471b6916cc457fdcff00c1bafac17027aa79100c4df893b3d956db",
+      3120,
+      3
+    ],
+    [
+      "1.19.3",
+      "b7228c23dbc8988129561af3918dd469577de842d2eb3c7dabe00316bf9a44d6",
+      3218,
+      3
+    ],
+    [
+      "1.19.4",
+      "0e79cf7f07c107e9a1fe22ed703e472372b44149e64114944f0811abbd25f3ec",
+      3337,
+      4
+    ],
+    [
+      "1.19",
+      "ffd4fb3037d4110085b4d3d2dc47b760695528eb14292c3e5f7c758983c6d764",
+      3105,
+      3
+    ],
+    [
+      "1.20.1",
+      "56b71336d2b4fdffd197f56595b0da93e32a946f78f382a299b8f4b92758bb0f",
+      3465,
+      5
+    ],
+    [
+      "1.20.2",
+      "fa1a19be56a506426308abbc1cad85f299a7fc6dae4335559351ba0246713fda",
+      3578,
+      5
+    ],
+    [
+      "1.20.3",
+      "bef21938224902dd925e2d89dcfe1d2540656d4cf7a5abd2b93e0402d135c655",
+      3698,
+      6
+    ],
+    [
+      "1.20.4",
+      "9221ab461a491bf9661cd8e773a5e662aaa43d600fa7970b8c12bbfb0431b838",
+      3700,
+      6
+    ],
+    [
+      "1.20.5",
+      "49d5949adbb1021a7eb00c1b949f9e39934b10249cbf86d25004774d1b3ff510",
+      3837,
+      7
+    ],
+    [
+      "1.20.6",
+      "02dfd345ac1ad55692d5dbc8486ac7e4fea72cd54ac494a79cd48963048e56b2",
+      3839,
+      7
+    ],
+    [
+      "1.20",
+      "5ac9ead135746f5f27048f2e01d8d5bdc2dabc4d91422f73ef2435f4c3d24aff",
+      3463,
+      5
+    ],
+    [
+      "1.21.1",
+      "499f6897d1837516680f3114072d8106e11c9adcd933fe5cf051b551089b0c99",
+      3955,
+      7
+    ],
+    [
+      "1.21.2",
+      "613091da0f62426ae8dcf9afb30eb639485f493b81cda3a2b96b1fb8a6b9976c",
+      4080,
+      7
+    ],
+    [
+      "1.21.3",
+      "25190c556bc56d11070638ccab3b3c6efd76bb9684c92a2680a4de01c3c7138b",
+      4082,
+      7
+    ],
+    [
+      "1.21.4",
+      "c17c450c6e72cc51297daa57ce38f800aa01cf022b743daa21a0512d326d894e",
+      4189,
+      8
+    ],
+    [
+      "1.21.5",
+      "522672ad20b460c02c2e39b6c5035ef6a849af28eb11ab2ac7eb293d395a8c11",
+      4325,
+      9
+    ],
+    [
+      "1.21.6",
+      "9592df8587d6d3ec0334c873ad432dc76006d6129afdce9a7eac52638339a24a",
+      4435,
+      10
+    ],
+    [
+      "1.21.7",
+      "6d0aa64c6a0aee3270253317f51e9e816f94cd3b16b44f5d605615c39fc62fb9",
+      4438,
+      10
+    ],
+    [
+      "1.21.8",
+      "ea74e9c5e92d01f95f3d39196ddb734e19a077a58b4c433c34109487d600276f",
+      4440,
+      10
+    ],
+    [
+      "1.21.9",
+      "40c0a32c46601f71f6a61dae9f126202ded5cc453cfb8da6e42ae73f2a3f5c1b",
+      4554,
+      11
+    ],
+    [
+      "1.21.10",
+      "e65ca028bc58da12bf8413066c90ecd4d48c94fb351d9bbd22ecdff5c87f9482",
+      4556,
+      11
+    ],
+    [
+      "1.21.11",
+      "1473c9489ac50fda3c435049a76a70d61a10b8610db27f5ba9d8756b686cd3bd",
+      4671,
+      12
+    ],
+    [
+      "1.21",
+      "4b56bc9b44de7e88f9fbb52e716c18240da34469fcbafa5ed2e75b04d60617e8",
+      3953,
+      7
+    ],
+    [
+      "26.1",
+      "bc6194c61566b587f196090d730698f2191170f7580adb143e4ff839939d3840",
+      4786,
+      13
+    ],
+    [
+      "26.1.2",
+      "b1b3158572666445eff01e82fad8c7de2e4953db6d354f311730d77a8359d0b0",
+      4790,
+      13
+    ],
+    [
+      "26.2",
+      "40896ee9f1e2bec3c934daac7e93d41e9e3d9c2f8ae0ca366d52ffbfd1afa290",
+      4903,
+      14
+    ],
+    [
+      "26.3",
+      "4508d006323f24fa02876310c192d739af56516eb259000ac50f0909a68c9a2d",
+      5023,
+      14
+    ],
+    [
+      "26.4-snapshot-6",
+      "09d7e86508eb8b01c8e6ecc268ac1e4f8b9f0153c8fcff3201bf3f170199ca8b",
+      5126,
+      14
+    ],
+    [
+      "26.4-snapshot-7",
+      "e5a2776780a03a082909fa02215b63f86a795c1b7272639f53ad7ac4c83c28cd",
+      5127,
+      14
+    ]
+  ]
+}

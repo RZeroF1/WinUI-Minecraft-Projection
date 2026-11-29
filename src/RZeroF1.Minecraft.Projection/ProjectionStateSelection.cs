@@ -7,16 +7,23 @@ internal static class ProjectionStateSelection
     public static IEnumerable<ProjectionModelPlacement> Select(
         JsonElement root,
         IReadOnlyDictionary<string, string> properties,
-        int seed)
+        int seed, bool legacyVariants = false)
     {
         if (root.TryGetProperty("variants", out var variants) &&
             variants.ValueKind == JsonValueKind.Object)
         {
             foreach (var variant in variants.EnumerateObject())
             {
-                if (variant.Name.Length == 0 || MatchesVariant(variant.Name, properties))
+                if (variant.Name.Length == 0 || legacyVariants && variant.NameEquals("normal") || MatchesVariant(variant.Name, properties))
                 {
-                    yield return ReadPlacement(Pick(variant.Value, seed));
+                    var placement = ReadPlacement(Pick(variant.Value, seed));
+                    if (legacyVariants)
+                    {
+                        var split = placement.Model.Split(':', 2);
+                        if (!split[1].StartsWith("block/", StringComparison.Ordinal))
+                            placement = placement with { Model = split[0] + ":block/" + split[1] };
+                    }
+                    yield return placement;
                     break;
                 }
             }

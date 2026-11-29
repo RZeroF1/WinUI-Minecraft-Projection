@@ -115,7 +115,7 @@ internal static class ProjectionSpecialModelProducer
 
     private static readonly ProjectionPartGraph LegacySingle = MakeLegacyChest(false);
     private static readonly ProjectionPartGraph LegacyDouble = MakeLegacyChest(true);
-    private static ProjectionPartGraph LegacyChest(bool large) => large ? LegacyDouble : LegacySingle;
+    internal static ProjectionPartGraph LegacyChest(bool large) => large ? LegacyDouble : LegacySingle;
     private static ProjectionPartGraph MakeLegacyChest(bool large)
     {
         var width = large ? 30 : 14;
